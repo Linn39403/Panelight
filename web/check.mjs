@@ -5,7 +5,9 @@ import init, { Comic, panels } from "../dist/web/lite.js";
 await init({module_or_path: readFileSync("dist/web/lite_bg.wasm")});
 for (const ext of ["cbr", "cb7", "cbt"]) {
   const file = readFileSync("tests/fixtures/pages." + ext);
+  let reads = 0;
   globalThis.readLocal = (offset, bytes) => {
+    reads++;
     const part = file.subarray(offset, offset + bytes.length);
     bytes.set(part);
     return part.length;
@@ -13,6 +15,7 @@ for (const ext of ["cbr", "cb7", "cbt"]) {
   const comic = new Comic(file.length, ext);
   assert.equal(comic.pages(), 2);
   assert.notDeepEqual(comic.page(1), comic.page(0));
+  assert.equal(reads, 1, "seeks within a small archive should reuse the same buffer");
   comic.free();
 }
 

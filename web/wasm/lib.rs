@@ -7,7 +7,8 @@ mod archive;
 #[path = "../../src/detect.rs"]
 mod detect;
 
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -20,16 +21,26 @@ extern "C" {
 struct LocalFile {
     size: u64,
     pos: u64,
+    window: Range<u64>,
+    buffer: Vec<u8>,
 }
 
 impl Read for LocalFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let len = self.size.saturating_sub(self.pos).min(buf.len() as u64) as usize;
-        if len == 0 {
+        if self.pos >= self.size || buf.is_empty() {
             return Ok(0);
         }
-        let n = read_local(self.pos as f64, &mut buf[..len])
-            .map_err(|_| io::Error::other("Could not read this file"))?;
+        // ZIP seeks to every directory entry. Keep the buffer across nearby seeks.
+        if !self.window.contains(&self.pos) {
+            self.window = 0..0;
+            let len = (self.size - self.pos).min(self.buffer.len() as u64) as usize;
+            let read = read_local(self.pos as f64, &mut self.buffer[..len])
+                .map_err(|_| io::Error::other("Could not read this file"))?;
+            self.window = self.pos..self.pos + read as u64;
+        }
+        let start = (self.pos - self.window.start) as usize;
+        let n = buf.len().min((self.window.end - self.pos) as usize);
+        buf[..n].copy_from_slice(&self.buffer[start..start + n]);
         self.pos += n as u64;
         Ok(n)
     }
@@ -48,7 +59,7 @@ impl Seek for LocalFile {
 }
 
 #[wasm_bindgen]
-pub struct Comic(archive::Archive<BufReader<LocalFile>>);
+pub struct Comic(archive::Archive<LocalFile>);
 
 #[wasm_bindgen]
 impl Comic {
@@ -57,8 +68,10 @@ impl Comic {
         let source = LocalFile {
             size: size as u64,
             pos: 0,
+            window: 0..0,
+            buffer: vec![0; 64 * 1024],
         };
-        archive::Archive::open(BufReader::with_capacity(65536, source), extension).map(Comic)
+        archive::Archive::open(source, extension).map(Comic)
     }
 
     pub fn pages(&self) -> usize {
