@@ -17,4 +17,6 @@ cargo test --locked --release --features ai
 cargo clippy --locked --release --all-targets --all-features -- -D warnings
 ```
 
-CI builds and tests each edition on all three platforms. A push of a `v*` tag publishes all six packages and SHA-256 checksums after the matrix passes. Only tag an approved release.
+CI runs both editions on Linux and Windows. The default Mac jobs run Lite tests on Intel, cross-compile both Apple Silicon binaries and test executables, and check the packaged architecture. Select `native_mac` under Run workflow to execute both test suites on Apple Silicon when hosted runners are available.
+
+A push of a `v*` tag publishes all six packages and SHA-256 checksums after the matrix passes. Only tag an approved release.

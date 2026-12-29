@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Package a native release build from the repository root.
+# Package a release build from the repository root.
 set -eo pipefail
 edition=${1:?Expected Lite or AI}
+release="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 case "$(uname -s)" in
     Linux) platform=Linux-x64 ;;
-    Darwin) platform=macOS-arm64 ;;
+    Darwin) platform=macOS-arm64; lipo "$release/panelight" -verify_arch arm64 ;;
     MINGW*|MSYS*) platform=Windows-x64 ;;
     *) exit 1 ;;
 esac
@@ -21,7 +22,7 @@ if [[ $edition == AI ]]; then
     features=(--features ai)
     mkdir "$out/assets/model"
     cp assets/model/{panels.onnx,LICENSE,NOTICE,ONNXRuntime.txt} "$out/assets/model/"
-    for lib in target/release/*.{dll,dylib,so,so.*}; do
+    for lib in "$release"/*.{dll,dylib,so,so.*}; do
         if [[ -f $lib ]]; then cp -L "$lib" "$out/"; fi
     done
 elif [[ $edition != Lite ]]; then
@@ -40,10 +41,10 @@ cargo tree --locked -e normal --prefix none -f '{p} {l}' "${features[@]}" |
     done > "$out/ThirdPartyNotices.txt"
 
 if [[ $platform == Windows-x64 ]]; then
-    cp target/release/panelight.exe "$out/"
+    cp "$release/panelight.exe" "$out/"
     # Windows ships bsdtar with ZIP support.
     /c/Windows/System32/tar.exe -a -cf "dist/$name.zip" -C "$(cygpath -w "$stage")" "$name"
 else
-    cp target/release/panelight "$out/"
+    cp "$release/panelight" "$out/"
     tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
 fi
