@@ -28,7 +28,7 @@ impl Reader {
 
     pub(super) fn bookmark_position(&self) -> Option<Position> {
         let mut position = self.position()?;
-        if self.current.automatic.is_some() {
+        if self.is_whole() {
             position.guided = false;
         }
         Some(position)
@@ -70,7 +70,7 @@ impl Reader {
             self.load(ctx, mark.page, false);
         } else {
             self.recenter();
-            detect::order(&mut self.current.panels, self.rtl);
+            self.order_automatic();
             self.reveal_panel = true;
         }
         // A prepared page is ready now. Otherwise display() clamps after detection.

@@ -1,6 +1,7 @@
 mod book;
 mod bookmarks;
 mod detect;
+mod editor;
 mod filmstrip;
 mod home;
 mod lens;
@@ -8,6 +9,7 @@ mod opening;
 mod previews;
 mod progress;
 mod settings;
+mod volume;
 use previews::{Page, Resolution};
 use progress::{Position, Progress};
 
@@ -81,6 +83,9 @@ struct Reader {
     resume_failed: bool,
     bookmarks: Vec<Position>,
     whole_pages: Vec<usize>,
+    layouts: progress::Layouts,
+    editor: Option<editor::Editor>,
+    volume: volume::Volume,
     before_jump: Option<(Position, f32, Vec2)>,
     bookmarks_open: bool,
     focus_mode: bool,
@@ -120,6 +125,9 @@ impl Reader {
             resume_failed: false,
             bookmarks: Vec::new(),
             whole_pages: Vec::new(),
+            layouts: progress::Layouts::new(),
+            editor: None,
+            volume: volume::Volume::default(),
             before_jump: None,
             bookmarks_open: false,
             focus_mode: false,
@@ -244,16 +252,21 @@ impl Reader {
             if let Some(original) = page.automatic.take() {
                 page.panels = original;
             }
-            if self.whole_pages.binary_search(&self.page).is_ok()
-                && let Some(texture) = &page.texture
-            {
-                let [w, h] = texture.size();
-                page.automatic = Some(std::mem::replace(
-                    &mut page.panels,
-                    vec![[0, 0, w as u32, h as u32]],
-                ));
-            }
             detect::order(&mut page.panels, self.rtl);
+            if let Some(texture) = &page.texture {
+                let [w, h] = texture.size();
+                let corrected = if self.is_whole() {
+                    Some(vec![[0, 0, w as u32, h as u32]])
+                } else {
+                    self.layouts
+                        .get(&self.page)
+                        .filter(|saved| saved.size == [w, h])
+                        .map(|saved| saved.panels.clone())
+                };
+                if let Some(panels) = corrected {
+                    page.automatic = Some(std::mem::replace(&mut page.panels, panels));
+                }
+            }
             self.panel = self.panel.min(page.panels.len() - 1);
         }
         if page.error.is_some() {
@@ -262,9 +275,33 @@ impl Reader {
         self.current = page;
     }
 
+    fn order_automatic(&mut self) {
+        let page = &mut self.current;
+        detect::order(
+            page.automatic.as_mut().unwrap_or(&mut page.panels),
+            self.rtl,
+        );
+    }
+
+    fn is_whole(&self) -> bool {
+        self.whole_pages.binary_search(&self.page).is_ok()
+    }
+
+    fn at_end(&self) -> bool {
+        self.volume.available()
+            && self
+                .book
+                .as_ref()
+                .is_some_and(|book| self.page + 1 == book.len)
+            && self.position().is_some()
+            && (!self.guided || self.panel + 1 == self.current.panels.len())
+    }
+
     fn toggle_whole_page(&mut self, ctx: &Context) {
-        let whole = self.current.automatic.is_none();
-        if whole && self.current.panels.len() < 2 {
+        let whole = !self.is_whole();
+        if self.current.panels.is_empty()
+            || (whole && self.current.panels.len() < 2 && self.current.automatic.is_none())
+        {
             return;
         }
         let Some(progress) = &self.progress else {
@@ -404,6 +441,9 @@ impl Reader {
     }
 
     fn keys(&mut self, ctx: &Context) {
+        if self.volume.visible || self.editor.is_some() {
+            return;
+        }
         // Digits, arrows and Escape belong to the editor while it is open.
         if self.zoom_edit.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -513,6 +553,14 @@ impl Reader {
         if once(ctx, Key::W, Modifiers::NONE) {
             self.toggle_whole_page(ctx);
         }
+        if once(ctx, Key::E, Modifiers::NONE) {
+            self.begin_edit();
+            return;
+        }
+        if once(ctx, Key::N, Modifiers::NONE) && self.at_end() {
+            self.next_volume(ctx);
+            return;
+        }
         if once(ctx, Key::Backspace, Modifiers::NONE) {
             self.return_to_view(ctx);
         }
@@ -556,6 +604,8 @@ impl Reader {
 
     fn wheel(&mut self, ui: &Ui) {
         if Popup::is_any_open(ui.ctx())
+            || self.volume.visible
+            || self.editor.is_some()
             || self.bookmarks_open
             || self.peek_at.is_some()
             || self.jump.is_some()
@@ -758,7 +808,7 @@ impl Reader {
                     .clicked()
                 {
                     self.rtl = !self.rtl;
-                    detect::order(&mut self.current.panels, self.rtl);
+                    self.order_automatic();
                     self.panel = 0;
                     self.recenter();
                 }
@@ -798,7 +848,11 @@ impl Reader {
         .response
         .on_hover_text("Switch sidebar · P");
         self.bookmark_controls(ui);
+        if self.at_end() && self.filmstrip.is_none() {
+            self.volume_controls(ui);
+        }
         if self.before_jump.is_some()
+            && self.filmstrip.is_none()
             && ui
                 .add_sized([144., 32.], Button::new("Back to reading"))
                 .on_hover_text("Return to the view before your last jump · Backspace")
@@ -845,8 +899,9 @@ impl Reader {
             }
             return;
         }
-        let whole = self.current.automatic.is_some();
-        if (whole || self.current.panels.len() > 1)
+        let whole = self.is_whole();
+        if self.filmstrip.is_none()
+            && (self.current.automatic.is_some() || self.current.panels.len() > 1)
             && ui
                 .add_sized(
                     [144., 32.],
@@ -860,6 +915,16 @@ impl Reader {
                 .clicked()
         {
             self.toggle_whole_page(ui.ctx());
+        }
+        if !whole
+            && self.filmstrip.is_none()
+            && !self.current.panels.is_empty()
+            && ui
+                .add_sized([144., 32.], Button::new("Edit panels"))
+                .on_hover_text("Split, merge or reorder panels · E")
+                .clicked()
+        {
+            self.begin_edit();
         }
         let Some(texture) = &self.current.texture else {
             return;
@@ -1184,6 +1249,10 @@ impl eframe::App for Reader {
         self.receive();
         self.keys(ui.ctx());
         self.poll_open(ui.ctx());
+        if self.editor.is_some() {
+            self.edit_panels(ui);
+            return;
+        }
         let bar = Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(18, 0));
         if !self.focus_mode {
             Panel::top("header")
@@ -1236,6 +1305,9 @@ impl eframe::App for Reader {
             .show(ui, |ui| self.canvas(ui));
         if self.bookmarks_open {
             self.bookmark_list(ui.ctx());
+        }
+        if self.volume.visible {
+            self.volume_prompt(ui.ctx());
         }
         if self.focus_mode
             && let Some((message, until)) = self.notice
@@ -1627,6 +1699,41 @@ mod tests {
                 .drop_without_applying_deltas();
             assert_eq!(reader.panel, expected);
         }
+    }
+
+    #[test]
+    fn manual_order_survives_direction_changes_and_whole_page_override() {
+        let ctx = Context::default();
+        let mut reader = Reader::new();
+        let custom = vec![[10, 0, 20, 10], [0, 0, 10, 10], [0, 10, 20, 20]];
+        reader.layouts.insert(
+            0,
+            progress::Layout {
+                size: [20, 20],
+                panels: custom.clone(),
+            },
+        );
+        reader.display(Page {
+            texture: Some(previews::texture(&ctx, &image::RgbImage::new(20, 20))),
+            panels: vec![[0, 0, 10, 20], [10, 0, 20, 20]],
+            ..Default::default()
+        });
+        assert_eq!(reader.current.panels, custom);
+        reader.rtl = true;
+        reader.order_automatic();
+        assert_eq!(reader.current.panels, custom);
+        assert_eq!(
+            reader.current.automatic.as_ref().unwrap()[0],
+            [10, 0, 20, 20]
+        );
+        reader.whole_pages.push(0);
+        let page = std::mem::take(&mut reader.current);
+        reader.display(page);
+        assert_eq!(reader.current.panels, [[0, 0, 20, 20]]);
+        reader.whole_pages.clear();
+        let page = std::mem::take(&mut reader.current);
+        reader.display(page);
+        assert_eq!(reader.current.panels, custom);
     }
 
     #[test]

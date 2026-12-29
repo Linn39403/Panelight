@@ -6,6 +6,7 @@ struct Cover {
     image: Option<TextureHandle>,
     status: String,
     fraction: f32,
+    percent: String,
 }
 
 fn cover(ctx: &Context, path: &Path) -> Cover {
@@ -25,6 +26,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
                 .map(|img| previews::texture(ctx, &img)),
             status,
             fraction: page as f32 / book.len() as f32,
+            percent: format!("{}%", page * 100 / book.len()),
         };
     }
     Cover {
@@ -32,6 +34,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
         image: None,
         status: "File unavailable".into(),
         fraction: 0.,
+        percent: String::new(),
     }
 }
 
@@ -145,6 +148,20 @@ impl Home {
                         .into_galley(ui, Some(TextWrapMode::Truncate), w, TextStyle::Body);
                     painter.galley(art.left_bottom() + vec2(0., 10.), title, Color32::WHITE);
                     if let Some(cover) = cover {
+                        if cover.fraction > 0. {
+                            let badge = Rect::from_min_size(
+                                art.left_bottom() + vec2(8., -35.),
+                                vec2(54., 24.),
+                            );
+                            painter.rect_filled(badge, 5, INK);
+                            painter.text(
+                                badge.center(),
+                                Align2::CENTER_CENTER,
+                                &cover.percent,
+                                FontId::proportional(14.),
+                                GOLD,
+                            );
+                        }
                         painter.rect_filled(
                             Rect::from_min_size(art.left_bottom(), vec2(w * cover.fraction, 3.)),
                             1,
@@ -235,6 +252,9 @@ impl Reader {
         self.book = None;
         self.progress = None;
         self.whole_pages = Vec::new();
+        self.layouts.clear();
+        self.editor = None;
+        self.volume = volume::Volume::default();
         self.before_jump = None;
         self.bookmarks.clear();
         self.bookmarks_open = false;

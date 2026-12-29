@@ -18,6 +18,9 @@ cp LICENSE "$out/"
 cp docs/{architecture.svg,PERFORMANCE.md,RAM.csv} "$out/docs/"
 sed '/^\[Guided reading\]/d' docs/GUIDE.md > "$out/docs/GUIDE.md"
 cp -R assets/sample assets/panelight.svg "$out/assets/"
+if [[ $platform == Linux-x64 ]]; then
+    cp scripts/desktop.sh "$out/"
+fi
 features=()
 if [[ $edition == AI ]]; then
     features=(--features ai)

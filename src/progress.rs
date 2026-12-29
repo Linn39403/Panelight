@@ -4,6 +4,7 @@ use std::os::unix::{
     fs::{DirBuilderExt, OpenOptionsExt},
 };
 use std::{
+    collections::BTreeMap,
     env, fs,
     hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
@@ -71,6 +72,34 @@ fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
 
 const HISTORY_LEN: usize = 12;
 const LIST_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub struct Layout {
+    pub size: [usize; 2],
+    pub panels: Vec<crate::detect::Rect>,
+}
+
+pub type Layouts = BTreeMap<usize, Layout>;
+
+fn parse_layout(line: &str) -> Option<(usize, Layout)> {
+    let mut fields = line.split_whitespace();
+    let page = fields.next()?.parse().ok()?;
+    let size = [fields.next()?.parse().ok()?, fields.next()?.parse().ok()?];
+    let mut panels = Vec::new();
+    while let Some(left) = fields.next() {
+        let [l, t, r, b]: crate::detect::Rect = [
+            left.parse().ok()?,
+            fields.next()?.parse().ok()?,
+            fields.next()?.parse().ok()?,
+            fields.next()?.parse().ok()?,
+        ];
+        if l >= r || t >= b || r as usize > size[0] || b as usize > size[1] {
+            return None;
+        }
+        panels.push([l, t, r, b]);
+    }
+    (!panels.is_empty()).then_some((page, Layout { size, panels }))
+}
 
 fn read_list(file: &Path) -> io::Result<Vec<u8>> {
     let input = match fs::File::open(file) {
@@ -296,6 +325,40 @@ impl Progress {
         Ok(pages)
     }
 
+    pub fn layouts(&self) -> io::Result<Layouts> {
+        let bytes = read_list(&self.list_file("layouts")?)?;
+        std::str::from_utf8(&bytes)
+            .map_err(io::Error::other)?
+            .lines()
+            .map(|line| parse_layout(line).ok_or_else(|| io::Error::other("Invalid panel layout")))
+            .collect()
+    }
+
+    pub fn set_layout(&self, page: usize, layout: Option<Layout>) -> io::Result<Layouts> {
+        use std::fmt::Write;
+        let file = self.list_file("layouts")?;
+        let _lock = lock_list(file.parent().unwrap().parent().unwrap(), "layouts.lock")?;
+        let mut layouts = self.layouts()?;
+        if let Some(layout) = layout {
+            layouts.insert(page, layout);
+        } else if layouts.remove(&page).is_none() {
+            return Ok(layouts);
+        }
+        write_list(
+            &file,
+            layouts.iter().map(|(index, layout)| {
+                let [w, h] = layout.size;
+                let mut line = format!("{index} {w} {h}");
+                for [l, t, r, b] in &layout.panels {
+                    write!(line, " {l} {t} {r} {b}").unwrap();
+                }
+                line.push('\n');
+                line
+            }),
+        )?;
+        Ok(layouts)
+    }
+
     pub fn set_whole_page(&self, page: usize, whole: bool) -> io::Result<Vec<usize>> {
         let file = self.list_file("whole-pages")?;
         let dir = file.parent().unwrap();
@@ -316,6 +379,25 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_layouts_preserve_order_and_reject_invalid_bounds() {
+        for bad in ["0 8 8", "0 8 8 0 0 9 8", "0 8 8 2 2 2 6", "0 8 8 0 0 6"] {
+            assert!(parse_layout(bad).is_none());
+        }
+        let dir = env::temp_dir().join(format!("panelight-layout-{}", std::process::id()));
+        let book = Progress {
+            file: Some(dir.join("positions/first")),
+            last: None,
+        };
+        let (_, layout) = parse_layout("4 8 8 4 0 8 8 0 0 4 8").unwrap();
+        let saved = book.set_layout(4, Some(layout)).unwrap();
+        assert_eq!(saved, book.layouts().unwrap());
+        assert_eq!(saved[&4].panels[0], [4, 0, 8, 8]);
+        assert!(book.set_layout(4, None).unwrap().is_empty());
+        assert!(book.layouts().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn whole_pages_are_per_comic_and_reversible_across_readers() {

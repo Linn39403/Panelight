@@ -1,4 +1,4 @@
-# Panelight 0.3.2 guide
+# Panelight 0.4.0 guide
 
 A Linux-first offline comic reader written in Rust. The two editions share the same controls and original five-panel sample.
 
@@ -9,11 +9,13 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
-[Guided reading](screenshots/reader.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
+[Guided reading](screenshots/reader.png) · [Panel editor](screenshots/editor.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
+
+On Linux, run `./desktop.sh install` from an extracted package to add that edition to **Open With** for the current user. This uses GNU `env` and leaves your chosen default apps in place. Keep the package folder or rerun the command after moving it. Use `./desktop.sh uninstall` to remove the launcher.
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
 
-Run `./panelight` without a filename to see **Recently opened**. Click a cover to resume. On first launch you can open your own comic or try the bundled sample. Existing recent comics and reading positions carry over from earlier builds.
+Run `./panelight` without a filename to see **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume. On first launch you can open your own comic or try the bundled sample.
 
 ## Opening large comics
 
@@ -41,7 +43,9 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Show the page sidebar | Choose Pages or press P, then click a numbered thumbnail. Press P again to return to Panels. |
 | Jump to a page | Click the page counter or press Ctrl+G. Enter a page number and press Enter or click Go. Escape cancels. |
 | Return after a jump | Press Backspace or click Back to reading. Panelight restores one previous view, including zoom and pan, after a page jump, thumbnail selection or bookmark visit. Ordinary page turns leave it available. |
-| Fix a page split by mistake | Press W or click Keep page whole under Panels. Guided reading continues on the next page. Press W again on the corrected page to restore the detected panels. Both editions remember this choice for that comic. |
+| Fix a page split by mistake | Press W or click Keep page whole under Panels. Guided reading continues on the next page. Press W again on the corrected page to restore the previous layout. Both editions remember this choice for that comic. |
+| Correct individual panels | Press E or click Edit panels. If you kept the page whole, press W to restore its panels first. |
+| Find the next volume | On the last panel or final full page of an archive or PDF, press N or click Next volume. Check the suggested filename. Press Enter to open or Escape to cancel. |
 | Switch guided and full-page views | G, or double-click a panel |
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
@@ -64,6 +68,18 @@ The two editions share the full local paths of the last 12 comics in `$XDG_STATE
 The gear changes the background around the comic. Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
 
 Panel changes are instant, with no animated pan or zoom. If a crop misses dialogue, press Escape and zoom manually. A single detected region leaves the full page visible. Images are limited to 48 megapixels and 16,384 pixels per side, with a 64 MiB limit per uncompressed archive entry. Duplicate ZIP or 7z paths can collapse to a single page. Use single-volume, unencrypted archives. Some older solid RAR archives and newer RAR compression methods are unsupported. Solid 7z archives may take longer to seek. Raster images still decode at source resolution and PDF file bytes remain in memory. During a switch, the old and incoming comic can briefly use memory at the same time.
+
+## Correcting panels
+
+Select a panel on the page. Choose a horizontal or vertical split and click where the cut should fall. **Earlier** and **Later** change the reading order. **Merge with next** draws one rectangle around the selected panel and its successor. Click repeatedly where panels overlap to select each one.
+
+**Save** applies your changes. **Cancel** or Escape discards the draft. To remove a correction, choose **Reset to automatic** and save. Manual order takes priority over automatic reading direction. Both editions share the corrections locally. The original comic stays untouched.
+
+Panelight keeps page numbers in `whole-pages` and edited rectangles in `layouts` under the same state folder as bookmarks. Each list has a 64 KiB limit per comic. Custom rectangles apply only when the decoded page dimensions match the saved layout.
+
+## Next volume
+
+Panelight checks the current folder only when asked. It looks for the next archive or PDF by natural filename order, so volume 10 follows volume 9. It skips images, folders, hidden names and symlinks. A folder with multiple series can suggest a different series. Opening a suggested comic uses its saved progress.
 
 ## Source builds
 

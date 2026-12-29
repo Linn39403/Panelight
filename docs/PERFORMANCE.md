@@ -1,5 +1,18 @@
 # Linux trial measurements
 
+## v0.4.0 reading memory
+
+We compared the local builds before the 0.3.2 and 0.4.0 changes with the final 0.4.0 executables. Both editions stayed within 1 MiB of their earlier median on this workload.
+
+| Edition | Runs per build | Earlier settled | 0.4.0 settled | Earlier peak | 0.4.0 peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lite | 3 | 148.5 | 148.8 | 210.2 | 210.4 |
+| AI | 7 | 370.7 | 370.0 | 428.8 | 428.3 |
+
+All measurements are medians in MiB using the Home launch procedure below. We repeated the AI test more often because its results varied between launches. See [all trials](RAM.csv). These numbers cover reading the first panel with the second page prepared. They exclude opening the editor and scanning for another volume.
+
+The Linux executables grew by 105,824 bytes for Lite and 94,416 bytes for AI. The changes added no dependencies. The editor uses the current texture, and the next-volume scan keeps one candidate filename.
+
 ## v0.3.1 adaptive resolution
 
 Opening the same six-page comic from Home used **39% less settled RAM in Lite and 42% less in AI** than the default settings in v0.3.0. Values are medians of three launches in MiB, measured as described below. The first panel fit without loading extra detail. Zooming or enlarging a small panel can temporarily use more memory.
