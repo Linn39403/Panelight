@@ -54,7 +54,7 @@ impl Reader {
         if self.page != mark.page {
             self.load(ctx, mark.page, false);
         } else {
-            self.fit();
+            self.recenter();
             detect::order(&mut self.current.panels, self.rtl);
             self.reveal_panel = true;
         }

@@ -44,7 +44,7 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
 | Change reading order | Click the direction at top right |
-| Zoom, pan, reset zoom | Use Ctrl+wheel or − and + to zoom from 25% to 800%. Drag to pan. Press 0 or click Fit to return to 100%. |
+| Zoom, pan, reset zoom | Use Ctrl+wheel or − and + to zoom from 25% to 800%. Drag to pan. Page turns, panel changes and jumps keep your zoom and recenter the art. Press 0 or click Fit to return to 100%. |
 | Circular magnifier | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |

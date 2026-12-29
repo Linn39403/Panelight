@@ -193,7 +193,7 @@ impl Reader {
         self.reveal_page = true;
         self.reveal_panel = true;
         self.panel = if last { usize::MAX } else { 0 };
-        self.fit();
+        self.recenter();
 
         // Promote the prepared page, including its texture. Going back one page
         // makes the previous selection the new lookahead.
@@ -259,9 +259,13 @@ impl Reader {
         }
     }
 
-    fn fit(&mut self) {
+    fn recenter(&mut self) {
         self.peek_at = None;
         self.pan = Vec2::ZERO;
+    }
+
+    fn fit(&mut self) {
+        self.recenter();
         self.zoom = 1.;
     }
 
@@ -269,7 +273,7 @@ impl Reader {
         self.guided = true;
         self.reveal_panel = true;
         self.panel = index;
-        self.fit();
+        self.recenter();
     }
 
     fn step(&mut self, ctx: &Context, next: bool, by_page: bool) {
@@ -449,7 +453,7 @@ impl Reader {
         }
         if pressed(Key::Escape) || pressed(Key::G) {
             self.guided = !pressed(Key::Escape) && !self.guided;
-            self.fit();
+            self.recenter();
         }
         if pressed(Key::Num0) {
             self.fit()
@@ -676,7 +680,7 @@ impl Reader {
                     self.rtl = !self.rtl;
                     detect::order(&mut self.current.panels, self.rtl);
                     self.panel = 0;
-                    self.fit();
+                    self.recenter();
                 }
                 ui.add_space(4.);
                 if mode(ui, "Guided", self.guided) {
@@ -684,7 +688,7 @@ impl Reader {
                 }
                 if mode(ui, "Full page", !self.guided) {
                     self.guided = false;
-                    self.fit();
+                    self.recenter();
                 }
                 if ui
                     .button("Focus")
@@ -1000,7 +1004,7 @@ impl Reader {
         if response.double_clicked() {
             if self.guided {
                 self.guided = false;
-                self.fit();
+                self.recenter();
             } else if let Some(point) = response.interact_pointer_pos() {
                 let at = focus.min + (point - dest.min) / scale;
                 if let Some(i) = self
@@ -1328,6 +1332,29 @@ mod tests {
     }
 
     #[test]
+    fn navigation_preserves_zoom_and_recenters_the_art() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.current.panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
+        for zoom in [0.8, 2.] {
+            reader.zoom = zoom;
+            reader.pan = vec2(10., 20.);
+            reader.select(1);
+            assert_eq!((reader.zoom, reader.pan), (zoom, Vec2::ZERO));
+            reader.pan = vec2(-10., 20.);
+            reader.step(&ctx, true, true);
+            assert_eq!(
+                (reader.page, reader.zoom, reader.pan),
+                (1, zoom, Vec2::ZERO)
+            );
+            reader.step(&ctx, false, true);
+            assert_eq!((reader.page, reader.zoom), (0, zoom));
+        }
+        reader.fit();
+        assert_eq!(reader.zoom, 1.);
+    }
+
+    #[test]
     fn prepared_page_is_promoted_without_another_request() {
         let ctx = Context::default();
         let mut reader = fixture(&ctx);
@@ -1341,8 +1368,10 @@ mod tests {
         let id = reader.ahead.texture.as_ref().unwrap().id();
         let panels = reader.ahead.panels.clone();
         assert!(!panels.is_empty());
+        reader.zoom = 0.8;
         reader.step(&ctx, true, false);
         assert_eq!(reader.page, 1);
+        assert_eq!(reader.zoom, 0.8);
         assert_eq!(reader.current.texture.as_ref().unwrap().id(), id);
         assert_eq!(reader.current.panels, panels);
         assert!(!reader.book.as_ref().unwrap().loading);
