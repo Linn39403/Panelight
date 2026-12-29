@@ -237,6 +237,7 @@ impl Reader {
         self.bookmarks.clear();
         self.bookmarks_open = false;
         self.focus_mode = false;
+        self.lens.enabled = false;
         self.peek_at = None;
         self.notice = None;
         self.pending_recent = None;

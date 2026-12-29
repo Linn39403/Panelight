@@ -3,6 +3,7 @@ mod bookmarks;
 mod detect;
 mod filmstrip;
 mod home;
+mod lens;
 mod opening;
 mod previews;
 mod progress;
@@ -98,6 +99,7 @@ struct Reader {
     rtl: bool,
     ai: bool,
     zoom: f32,
+    lens: lens::Lens,
     pan: Vec2,
     error: Option<String>,
 }
@@ -133,6 +135,7 @@ impl Reader {
             rtl: false,
             ai: cfg!(feature = "ai") && asset("model/panels.onnx").is_file(),
             zoom: 1.,
+            lens: lens::Lens::default(),
             pan: Vec2::ZERO,
             error: None,
         }
@@ -400,6 +403,19 @@ impl Reader {
             }
             return;
         }
+        if once(ctx, Key::Z, Modifiers::NONE) || (self.lens.enabled && shortcut(Key::Escape)) {
+            self.toggle_lens();
+            return;
+        }
+        if self.lens.enabled {
+            if shortcut(Key::OpenBracket) {
+                self.lens.adjust(-1., false);
+            } else if shortcut(Key::CloseBracket) {
+                self.lens.adjust(1., false);
+            } else if shortcut(Key::Slash) {
+                self.lens.reset();
+            }
+        }
         if self.focus_mode && shortcut(Key::Escape) {
             self.toggle_focus();
             return;
@@ -448,6 +464,11 @@ impl Reader {
         ctx.request_repaint();
     }
 
+    fn toggle_lens(&mut self) {
+        self.lens.enabled = !self.lens.enabled;
+        self.wheel_delta = 0.;
+    }
+
     fn wheel(&mut self, ui: &Ui) {
         if Popup::is_any_open(ui.ctx())
             || self.bookmarks_open
@@ -458,30 +479,40 @@ impl Reader {
             return;
         }
         // Raw wheel events count each notch once. Smoothed deltas span several frames.
+        let lens = self.lens.enabled && self.filmstrip.is_none();
         let delta = ui.input(|i| {
-            i.events
-                .iter()
-                .map(|event| match event {
-                    Event::MouseWheel {
-                        unit,
-                        delta,
-                        modifiers,
-                        ..
-                    } if modifiers.is_none() => {
-                        let movement = if self.filmstrip.is_some() && delta.x.abs() > delta.y.abs()
-                        {
-                            delta.x
-                        } else {
-                            delta.y
-                        };
-                        match unit {
-                            MouseWheelUnit::Point => movement / 60.,
-                            MouseWheelUnit::Line | MouseWheelUnit::Page => movement,
-                        }
-                    }
-                    _ => 0.,
-                })
-                .sum::<f32>()
+            let mut scroll = 0.;
+            for event in &i.events {
+                let Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    continue;
+                };
+                let shift = lens && *modifiers == Modifiers::SHIFT;
+                if !modifiers.is_none() && !shift {
+                    continue;
+                }
+                let movement =
+                    if (self.filmstrip.is_some() || shift) && delta.x.abs() > delta.y.abs() {
+                        delta.x
+                    } else {
+                        delta.y
+                    };
+                let steps = match unit {
+                    MouseWheelUnit::Point => movement / 60.,
+                    MouseWheelUnit::Line | MouseWheelUnit::Page => movement,
+                };
+                if lens {
+                    self.lens.wheel(steps, shift);
+                } else {
+                    scroll += steps;
+                }
+            }
+            scroll
         });
         if delta * self.wheel_delta < 0. {
             self.wheel_delta = 0.;
@@ -845,6 +876,9 @@ impl Reader {
                 if ui.button("−").clicked() {
                     self.zoom /= 1.25
                 }
+                if self.lens.button(ui) {
+                    self.toggle_lens();
+                }
             });
         });
     }
@@ -912,16 +946,34 @@ impl Reader {
             page
         };
         let (view, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        if response.middle_clicked() {
+            self.toggle_lens();
+        }
         if response.hovered() {
             self.zoom *= ui.input(|i| i.zoom_delta());
         }
         self.zoom = self.zoom.clamp(1., 8.);
         let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
+        let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
+        self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
+        let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
+        let lens_at = response.hover_pos().filter(|p| {
+            self.lens.enabled
+                && dest.contains(*p)
+                && !self.bookmarks_open
+                && self.filmstrip.is_none()
+                && self.jump.is_none()
+                && !Popup::is_any_open(ui.ctx())
+        });
         // Keep panel coordinates and UVs on the base page when finer pixels arrive.
-        let needs_detail =
-            (focus != page || self.zoom > 1.) && scale * ui.ctx().pixels_per_point() > 1.;
+        let pixels = scale * ui.ctx().pixels_per_point();
+        let needs_detail = ((focus != page || self.zoom > 1.) && pixels > 1.)
+            || (lens_at.is_some() && pixels * self.lens.zoom > 1.);
         if !needs_detail {
-            self.current.detail = None;
+            // Crossing the margin with the lens should not decode the same page again.
+            if !self.lens.enabled {
+                self.current.detail = None;
+            }
         } else if self.current.can_sharpen
             && self.current.detail.is_none()
             && let Some(book) = &mut self.book
@@ -929,14 +981,14 @@ impl Reader {
             book.request(self.page, Resolution::Detail);
         }
         let id = self.current.detail.as_ref().map_or(id, TextureHandle::id);
-        let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
-        self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
-        let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
         let uv = egui::Rect::from_min_max(
             (focus.min.to_vec2() / size).to_pos2(),
             (focus.max.to_vec2() / size).to_pos2(),
         );
         ui.painter().image(id, dest, uv, Color32::WHITE);
+        if let Some(at) = lens_at {
+            self.lens.paint(ui, at, id, dest, uv);
+        }
         if response.double_clicked() {
             if self.guided {
                 self.guided = false;

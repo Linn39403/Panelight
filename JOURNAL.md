@@ -2,8 +2,9 @@
 
 ## 0.3.1
 
+- Added a pointer magnifier for Guided, Full page and Focus views. Toggle it with Z, middle-click or Lens. It reuses the displayed texture and keeps the reading position.
 - Replaced the Low memory checkbox with automatic resolution in Lite and AI. Pages start at up to 2,048 pixels. Guided reading and zoom can request sharper artwork without repeating panel detection.
-- The existing page worker handles detail after preparing the next page. Returning to a fitted page or turning the page frees the extra texture.
+- The existing page worker handles detail after preparing the next page. Turning the page frees the extra texture.
 
 ## 0.3.0
 

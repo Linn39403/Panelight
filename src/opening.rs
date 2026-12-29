@@ -132,6 +132,7 @@ impl Reader {
             }
         };
         self.home = None;
+        self.lens.enabled = false;
         self.bookmarks_open = false;
         self.notice = None;
         self.jump = None;

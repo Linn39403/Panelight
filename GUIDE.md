@@ -9,7 +9,7 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
-[Guided reading](reader.png) · [Full-page peek](peek.png)
+[Guided reading](reader.png) · [Full-page peek](peek.png) · [Magnifier](magnifier.png)
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
 
@@ -23,7 +23,7 @@ Keep reading while another comic opens. **Cancel** or **Escape** leaves the curr
 
 Both editions prepare the current and next pages at up to 2,048 pixels on the long edge. When a panel or a zoomed page needs more pixels than the base image can provide, Panelight loads a sharper copy in the background. It keeps the same panel boundaries and reading position.
 
-Detail can take a moment to appear while the next page is being prepared. The limit is 4,096 pixels for images and 3,200 for PDFs, subject to the device texture limit. Returning to a fitted full page or switching pages releases the extra texture. See the [Linux RAM measurements](PERFORMANCE.md).
+Detail can take a moment to appear while the next page is being prepared. The limit is 4,096 pixels for images and 3,200 for PDFs, subject to the device texture limit. With the lens off, returning to a fitted full page releases the extra texture. Turning the page always releases it. See the [Linux RAM measurements](PERFORMANCE.md).
 
 ## Controls
 
@@ -45,6 +45,9 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Skip to the next or previous page | Page Down or Page Up |
 | Change reading order | Click the direction at top right |
 | Zoom, pan, reset zoom | Ctrl+wheel, drag, 0 or Fit |
+| Magnify under the pointer | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
+| Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
+| Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |
 | Open a file or folder | Ctrl+O or Ctrl+Shift+O |
 | Set the reading background | Use the top-right gear to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
 | Toggle fullscreen | F11 |
