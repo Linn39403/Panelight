@@ -1,5 +1,9 @@
 # Panelight
 
+[![Code quality](https://github.com/Linn39403/Panelight/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/Linn39403/Panelight/actions/workflows/quality.yml)
+[![CI/CD](https://github.com/Linn39403/Panelight/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Linn39403/Panelight/actions/workflows/build.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A lightweight Rust comic reader that detects panels and guides you through them one at a time. Reading works offline.
 
 ![Panelight Lite showing the first panel of Last Train to Orbit and five panel thumbnails](docs/screenshots/reader.png)
