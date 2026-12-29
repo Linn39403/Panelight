@@ -7,7 +7,7 @@ mod opening;
 mod previews;
 mod progress;
 mod settings;
-use previews::Page;
+use previews::{Page, Resolution};
 use progress::{Position, Progress};
 
 use book::Book;
@@ -197,6 +197,7 @@ impl Reader {
         } else {
             Page::default()
         };
+        self.current.detail = None;
         self.ahead = if page + 1 == self.page {
             std::mem::take(&mut self.current)
         } else {
@@ -219,36 +220,32 @@ impl Reader {
         self.current = page;
     }
 
-    fn reload_pages(&mut self) {
-        self.current = Page::default();
-        self.ahead = Page::default();
-        self.reveal_panel = true;
-        self.schedule();
-    }
-
     fn schedule(&mut self) {
         let Some(book) = &mut self.book else { return };
         if !self.current.ready() {
-            book.request(self.page, self.settings.low_memory);
+            book.request(self.page, Resolution::Base);
         } else if !self.ahead.ready() {
-            book.request(self.page + 1, self.settings.low_memory);
+            book.request(self.page + 1, Resolution::Base);
         }
     }
 
     fn receive(&mut self) {
-        while let Some((index, low_memory, page)) = self
+        while let Some((index, resolution, page)) = self
             .book
             .as_ref()
             .and_then(|book| book.pages.try_recv().ok())
         {
-            let ready = page.ready();
-            // Finish outstanding work, but never promote an old resolution.
-            if low_memory == self.settings.low_memory {
+            let ready = resolution == Resolution::Detail || page.ready();
+            if resolution == Resolution::Detail {
                 if index == self.page {
-                    self.display(page);
-                } else if index == self.page + 1 {
-                    self.ahead = page;
+                    // On failure keep the readable base page without retrying each frame.
+                    self.current.can_sharpen = page.detail.is_some();
+                    self.current.detail = page.detail;
                 }
+            } else if index == self.page {
+                self.display(page);
+            } else if index == self.page + 1 {
+                self.ahead = page;
             }
             if ready {
                 self.book.as_mut().unwrap().loading = false;
@@ -628,12 +625,8 @@ impl Reader {
                 self.pick(&ctx, true)
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let low_memory = self.settings.low_memory;
                 if let Err(e) = self.settings.ui(ui) {
                     self.error = Some(format!("Could not save settings. {e}"));
-                }
-                if low_memory != self.settings.low_memory {
-                    self.reload_pages();
                 }
                 if self.book.is_none() {
                     return;
@@ -924,6 +917,18 @@ impl Reader {
         }
         self.zoom = self.zoom.clamp(1., 8.);
         let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
+        // Keep panel coordinates and UVs on the base page when finer pixels arrive.
+        let needs_detail =
+            (focus != page || self.zoom > 1.) && scale * ui.ctx().pixels_per_point() > 1.;
+        if !needs_detail {
+            self.current.detail = None;
+        } else if self.current.can_sharpen
+            && self.current.detail.is_none()
+            && let Some(book) = &mut self.book
+        {
+            book.request(self.page, Resolution::Detail);
+        }
+        let id = self.current.detail.as_ref().map_or(id, TextureHandle::id);
         let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
         self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
         let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
@@ -1196,6 +1201,60 @@ mod tests {
         reader.commit_preview(&ctx, 1);
         assert_eq!((reader.page, reader.panel), (1, 0));
         assert_eq!(reader.filmstrip, None);
+    }
+
+    #[test]
+    fn extra_detail_tracks_the_view_without_changing_panels_or_lookahead() {
+        let ctx = Context::default();
+        let frame = |reader: &mut Reader| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
+                max_texture_side: Some(4096),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| reader.canvas(ui));
+        };
+        let settle = |reader: &mut Reader| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while reader.book.as_ref().unwrap().loading {
+                reader.receive();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let mut reader = Reader::new();
+        frame(&mut reader);
+        let path = std::env::temp_dir().join(format!("panelight-zoom-{}.bmp", std::process::id()));
+        image::RgbImage::new(2560, 320).save(&path).unwrap();
+        let book = Book::Images(vec![path.clone(), path.clone()]);
+        reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
+        reader.load(&ctx, 0, false);
+        settle(&mut reader);
+        reader.guided = false;
+        frame(&mut reader);
+        assert_eq!(reader.current.texture.as_ref().unwrap().size(), [2048, 256]);
+        assert!(!reader.book.as_ref().unwrap().loading);
+        let ahead = reader.ahead.texture.as_ref().unwrap().id();
+        let panels = reader.current.panels.clone();
+        reader.zoom = 4.;
+        frame(&mut reader);
+        settle(&mut reader);
+        assert_eq!(reader.current.detail.as_ref().unwrap().size(), [2560, 320]);
+        assert_eq!(reader.current.panels, panels);
+        assert_eq!(reader.ahead.texture.as_ref().unwrap().id(), ahead);
+        reader.fit();
+        frame(&mut reader);
+        assert!(reader.current.detail.is_none());
+        reader.load(&ctx, 1, false);
+        reader.current.panels = vec![[0, 0, 200, 200]];
+        reader.select(0);
+        frame(&mut reader);
+        settle(&mut reader);
+        assert!(reader.current.detail.is_some());
+        reader.load(&ctx, 0, false);
+        settle(&mut reader);
+        assert!(reader.ahead.detail.is_none());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

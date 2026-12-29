@@ -28,17 +28,10 @@ struct Prepared {
     bookmarks: std::io::Result<Vec<Position>>,
     recent: std::io::Result<PathBuf>,
     first: Page,
-    low_memory: bool,
 }
 
 impl Prepared {
-    fn read(
-        ctx: Context,
-        path: &Path,
-        ai: bool,
-        low_memory: bool,
-        cancelled: &AtomicBool,
-    ) -> Result<Self, String> {
+    fn read(ctx: Context, path: &Path, ai: bool, cancelled: &AtomicBool) -> Result<Self, String> {
         let book = Book::open(path)?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("Opening cancelled".into());
@@ -57,7 +50,7 @@ impl Prepared {
 
         // Wait here, never in the UI. Full-page readers can start before detection.
         let mut book = previews::OpenBook::new(book, ctx, ai);
-        book.request(position.page, low_memory);
+        book.request(position.page, Resolution::Base);
         let first = loop {
             let (_, _, page) = book.pages.recv().map_err(|_| "Page loader stopped")?;
             // Retain the one-job limit until an already-started detector is done.
@@ -77,7 +70,6 @@ impl Prepared {
             bookmarks,
             recent,
             first,
-            low_memory,
         })
     }
 }
@@ -90,12 +82,7 @@ impl Opening {
         self.target = None;
     }
 
-    fn poll(
-        &mut self,
-        ctx: &Context,
-        ai: bool,
-        low_memory: bool,
-    ) -> Option<Result<Prepared, String>> {
+    fn poll(&mut self, ctx: &Context, ai: bool) -> Option<Result<Prepared, String>> {
         if let Some(job) = &self.job {
             let result = match job.result.try_recv() {
                 Ok(result) => result,
@@ -116,7 +103,7 @@ impl Opening {
         let flag = cancelled.clone();
         self.job = Some(Job { cancelled, result });
         std::thread::spawn(move || {
-            let prepared = Prepared::read(ctx.clone(), &path, ai, low_memory, &flag);
+            let prepared = Prepared::read(ctx.clone(), &path, ai, &flag);
             let _ = send.send(prepared);
             ctx.request_repaint();
         });
@@ -134,7 +121,7 @@ impl Reader {
     }
 
     pub(super) fn poll_open(&mut self, ctx: &Context) {
-        let Some(result) = self.opening.poll(ctx, self.ai, self.settings.low_memory) else {
+        let Some(result) = self.opening.poll(ctx, self.ai) else {
             return;
         };
         let ready = match result {
@@ -169,11 +156,7 @@ impl Reader {
             Ok(path) => self.pending_recent = Some(path),
             Err(e) => self.error = Some(format!("Could not remember this comic. {e}")),
         }
-        if ready.low_memory == self.settings.low_memory {
-            self.display(ready.first);
-        } else {
-            self.current = Page::default();
-        }
+        self.display(ready.first);
         self.schedule();
     }
 

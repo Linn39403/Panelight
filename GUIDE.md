@@ -1,4 +1,4 @@
-# Panelight 0.3 guide
+# Panelight 0.3.1 guide
 
 A Linux-first offline comic reader written in Rust. The two editions share the same controls and original five-panel sample.
 
@@ -9,7 +9,7 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
-[Guided reading](reader.png) · [Full-page peek](peek.png) · [Low memory setting](low-memory.png)
+[Guided reading](reader.png) · [Full-page peek](peek.png)
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
 
@@ -19,14 +19,11 @@ Run `./panelight` without a filename to see **Recently opened**. Click a cover t
 
 Keep reading while another comic opens. **Cancel** or **Escape** leaves the current book in place. Choosing a different comic replaces the pending choice. The reader finishes any active file read or detection before starting a queued request, so a slow drive can still delay the next book. Failed opens leave the previous book or Home available.
 
-For a laptop with limited RAM, open the **gear** and select **Low memory**. This setting is off by default. Changing it reloads the current page and prepares the next one without reopening the archive. Both editions share the preference in `$XDG_CONFIG_HOME/panelight/low-memory` (normally `~/.config/panelight/low-memory`).
+## Adaptive resolution
 
-| Setting | Image long edge | PDF long edge | Next page |
-| --- | ---: | ---: | --- |
-| Normal | Up to 4,096 px | Up to 3,200 px | Prepared |
-| Low memory | Up to 2,048 px | Up to 2,048 px | Prepared |
+Both editions prepare the current and next pages at up to 2,048 pixels on the long edge. When a panel or a zoomed page needs more pixels than the base image can provide, Panelight loads a sharper copy in the background. It keeps the same panel boundaries and reading position.
 
-At high zoom, small text can look softer with Low memory enabled. Panel boundaries may also differ slightly after resizing. The AI edition keeps the same model but reduces memory reserved by its runtime. Switching the setting rebuilds the AI session on the next detection and can take a moment. See [RAM measurements](PERFORMANCE.md) for the comparison.
+Detail can take a moment to appear while the next page is being prepared. The limit is 4,096 pixels for images and 3,200 for PDFs, subject to the device texture limit. Returning to a fitted full page or switching pages releases the extra texture. See the [Linux RAM measurements](PERFORMANCE.md).
 
 ## Controls
 
@@ -60,7 +57,7 @@ The two editions share the full local paths of the last 12 comics in `$XDG_STATE
 
 The gear changes the background around the comic. Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
 
-Panel changes are instant, with no animated pan or zoom. If a crop misses dialogue, press Escape and zoom manually. A single detected region leaves the full page visible. Images are limited to 48 megapixels and 16,384 pixels per side, with a 64 MiB limit per uncompressed archive entry. Duplicate ZIP or 7z paths can collapse to a single page. Use single-volume, unencrypted archives. Some older solid RAR archives and newer RAR compression methods are unsupported. Solid 7z archives may take longer to seek. Low memory limits the size of displayed pages. Raster images still decode at source resolution and PDF file bytes remain in memory. During a switch, the old and incoming comic can briefly use memory at the same time.
+Panel changes are instant, with no animated pan or zoom. If a crop misses dialogue, press Escape and zoom manually. A single detected region leaves the full page visible. Images are limited to 48 megapixels and 16,384 pixels per side, with a 64 MiB limit per uncompressed archive entry. Duplicate ZIP or 7z paths can collapse to a single page. Use single-volume, unencrypted archives. Some older solid RAR archives and newer RAR compression methods are unsupported. Solid 7z archives may take longer to seek. Raster images still decode at source resolution and PDF file bytes remain in memory. During a switch, the old and incoming comic can briefly use memory at the same time.
 
 ## Source builds
 

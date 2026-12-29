@@ -1,5 +1,10 @@
 # Panelight development journal
 
+## 0.3.1
+
+- Replaced the Low memory checkbox with automatic resolution in Lite and AI. Pages start at up to 2,048 pixels. Guided reading and zoom can request sharper artwork without repeating panel detection.
+- The existing page worker handles detail after preparing the next page. Returning to a fitted page or turning the page frees the extra texture.
+
 ## 0.3.0
 
 - Comics open in the background. Readers can cancel a pending open and keep reading the current book.

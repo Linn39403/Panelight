@@ -16,6 +16,7 @@ pub const EXTENSIONS: &[&str] = &[
     "bmp", "gif",
 ];
 const MAX_ENTRY: u64 = 64 * 1024 * 1024;
+const PDF_LONG_EDGE: u32 = 3200;
 
 pub enum Book {
     Images(Vec<PathBuf>),
@@ -176,10 +177,11 @@ impl Book {
 
     #[cfg(test)]
     fn page(&mut self, index: usize) -> Result<RgbImage, String> {
-        self.page_limited(index, 4096)
+        self.page_limited(index, 4096).map(|(image, _)| image)
     }
 
-    pub fn page_limited(&mut self, index: usize, limit: u32) -> Result<RgbImage, String> {
+    /// Returns the resized page and its original long edge, or the render limit for PDFs.
+    pub fn page_limited(&mut self, index: usize, limit: u32) -> Result<(RgbImage, u32), String> {
         if limit == 0 {
             return Err("Page size must be positive".into());
         }
@@ -187,10 +189,10 @@ impl Book {
     }
 
     pub fn thumbnail(&mut self, index: usize) -> Result<RgbImage, String> {
-        self.load(index, None)
+        self.load(index, None).map(|(image, _)| image)
     }
 
-    fn load(&mut self, index: usize, page_limit: Option<u32>) -> Result<RgbImage, String> {
+    fn load(&mut self, index: usize, page_limit: Option<u32>) -> Result<(RgbImage, u32), String> {
         if index >= self.len() {
             return Err("Page out of range".into());
         }
@@ -218,7 +220,7 @@ impl Book {
                 let page = &pdf.pages()[index];
                 let (w, h) = page.render_dimensions();
                 let scale = match page_limit {
-                    Some(limit) => limit.min(3200) as f32 / w.max(h),
+                    Some(limit) => limit.min(PDF_LONG_EDGE) as f32 / w.max(h),
                     None => (x as f32 / w).min(y as f32 / h).min(1.0),
                 };
                 if !(scale.is_finite() && w * scale >= 1.0 && h * scale >= 1.0) {
@@ -240,7 +242,7 @@ impl Book {
                 for (pixel, src) in image.pixels_mut().zip(pixmap.data()) {
                     pixel.0 = [src.r, src.g, src.b];
                 }
-                return Ok(image);
+                return Ok((image, PDF_LONG_EDGE));
             }
         }?;
 
@@ -260,11 +262,12 @@ impl Book {
         } else {
             (x, y)
         };
+        let source_edge = image.width().max(image.height());
         if image.width() > x || image.height() > y {
             image = image.thumbnail(x, y);
         }
         image.apply_orientation(orientation);
-        Ok(image.into_rgb8())
+        Ok((image.into_rgb8(), source_edge))
     }
 }
 
@@ -318,7 +321,7 @@ mod tests {
                     let expected = if i == 0 { [255, 0, 0] } else { [0, 0, 255] };
                     assert_eq!(book.page(i).unwrap().get_pixel(0, 0).0, expected);
                 }
-                assert_eq!(book.page_limited(1, 8).unwrap().dimensions(), (8, 8));
+                assert_eq!(book.page_limited(1, 8).unwrap().0.dimensions(), (8, 8));
                 assert!(book.page(2).is_err());
                 fs::write(&path, b"broken archive").unwrap();
                 assert!(Book::open(&path).is_err());
@@ -377,8 +380,11 @@ mod tests {
         RgbImage::new(300, 600).save(&page).unwrap();
         let mut book = Book::open(&page).unwrap();
         assert_eq!(book.thumbnail(0).unwrap().dimensions(), (122, 244));
-        assert_eq!(book.page_limited(0, 256).unwrap().dimensions(), (128, 256));
-        assert_eq!(book.page_limited(0, 2048).unwrap().dimensions(), (300, 600));
+        for limit in [256, 600, 2048] {
+            let (image, source_edge) = book.page_limited(0, limit).unwrap();
+            assert_eq!(source_edge, 600);
+            assert_eq!(image.dimensions(), (limit.min(600) / 2, limit.min(600)));
+        }
         assert!(book.page_limited(0, 0).is_err());
         assert!(book.thumbnail(1).is_err());
 
@@ -386,7 +392,8 @@ mod tests {
         let mut pixels = RgbaImage::new(2, 1);
         pixels.put_pixel(1, 0, Rgba([0, 0, 255, 255]));
         pixels.save(&alpha).unwrap();
-        let image = Book::open(&alpha).unwrap().page_limited(0, 1).unwrap();
+        let (image, source_edge) = Book::open(&alpha).unwrap().page_limited(0, 1).unwrap();
+        assert_eq!(source_edge, 2);
         assert_eq!(image.get_pixel(0, 0).0, [128, 128, 255]);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -402,11 +409,11 @@ trailer << /Root 1 0 R /Size 4 >>
         let mut book = Book::Pdf(Pdf::new(pdf.to_vec()).unwrap());
         assert_eq!(book.len(), 1);
         assert_eq!(book.thumbnail(0).unwrap().dimensions(), (200, 100));
-        assert_eq!(
-            book.page_limited(0, 2048).unwrap().dimensions(),
-            (2048, 1024)
-        );
-        let image = book.page(0).unwrap();
+        let (image, source_edge) = book.page_limited(0, 2048).unwrap();
+        assert_eq!(image.dimensions(), (2048, 1024));
+        assert_eq!(source_edge, 3200);
+        let (image, source_edge) = book.page_limited(0, 4096).unwrap();
+        assert_eq!(source_edge, 3200);
         assert_eq!(image.dimensions(), (3200, 1600));
         assert_eq!(image.get_pixel(0, 0).0, [255; 3]);
     }

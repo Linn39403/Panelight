@@ -1,8 +1,19 @@
 # Linux trial measurements
 
-## v0.3 RAM comparison
+## v0.3.1 adaptive resolution
 
-For the same comic opened from Home, **Low memory reduced settled RAM by 39% in Lite and 44% in AI** compared with v0.2. Normal mode stayed within 1% of v0.2 on this test. For a laptop with limited memory, try Lite with Low memory turned on.
+Opening the same six-page comic from Home used **39% less settled RAM in Lite and 42% less in AI** than the default settings in v0.3.0. Values are medians of three launches in MiB, measured as described below. The first panel fit without loading extra detail. Zooming or enlarging a small panel can temporarily use more memory.
+
+| Launch | Edition | v0.3.0 settled | v0.3.1 settled | v0.3.0 peak | v0.3.1 peak |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Home | Lite | 240.1 | 146.6 | 280.3 | 208.1 |
+| Home | AI | 625.8 | 366.1 | 625.8 | 422.8 |
+| CLI | Lite | 240.1 | 185.6 | 280.1 | 197.4 |
+| CLI | AI | 609.6 | 372.5 | 609.6 | 419.3 |
+
+## Earlier v0.3.0 RAM comparison
+
+For the same comic opened from Home, **Low memory reduced settled RAM by 39% in Lite and 44% in AI** compared with v0.2. Normal mode stayed within 1% of v0.2 on this test.
 
 All values are MiB of resident memory for the Panelight process. Each entry is the median of three fresh launches. The percentage compares v0.3 Low memory with v0.2 for that launch route and edition.
 
@@ -17,7 +28,7 @@ All values are MiB of resident memory for the Panelight process. Each entry is t
 | CLI | AI | Settled | 563.9 | 609.6 | 372.1 | -34.0% |
 | CLI | AI | Peak | 563.9 | 609.6 | 417.0 | -26.1% |
 
-**Why launch method matters.** Home means clicking a cover in Recently opened. CLI means passing the same archive directly to the executable. In v0.2, opening a file before the first UI frame used egui’s 2,048 px initial texture limit. That made direct launches use less memory than Home. In v0.3 normal mode, both routes allow up to 4,096 px on this machine. Direct launches can consequently use more RAM than v0.2. Choose Low memory for the 2,048 px cap in both routes.
+**Why launch method matters.** Home means clicking a cover in Recently opened. CLI means passing the same archive directly to the executable. In v0.2, opening a file before the first UI frame used egui’s 2,048 px initial texture limit. That made direct launches use less memory than Home. In v0.3 normal mode, both routes allow up to 4,096 px on this machine. Direct launches can consequently use more RAM than v0.2. The former Low memory option capped both routes at 2,048 px.
 
 ### How we measured
 
@@ -26,7 +37,7 @@ All values are MiB of resident memory for the Panelight process. Each entry is t
 - We sampled Linux `/proc/<pid>/status` after at least six seconds and at least two seconds of near-idle CPU usage. Settled is `VmRSS`. Peak is `VmHWM` through that point, including startup. The figures include resident shared libraries and exclude the separate display server. See [individual measurements](RAM.csv).
 - These are single-machine measurements for a large synthetic comic. Smaller pages may save less. Source image decoding, PDF file contents, graphics drivers and briefly holding two books while switching can affect peak use. A mode switch in a running process may release memory more slowly than a fresh launch.
 
-Low memory retains next-page preparation. The AI build also disables the ONNX CPU memory arena, memory pattern caching and weight prepacking in this mode. Reducing cached work can increase processing time. No new runtime dependencies were added.
+In v0.3.0, Low memory retained next-page preparation. The AI edition disabled the ONNX CPU memory arena, memory pattern caching and weight prepacking in this mode. These runtime settings are now standard for AI. Reducing cached work can increase processing time. No new runtime dependencies were added.
 
 ## v0.2 reading controls
 

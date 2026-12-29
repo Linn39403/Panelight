@@ -4,7 +4,6 @@ use std::{env, fs, path::PathBuf};
 
 pub struct Settings {
     pub background: Color32,
-    pub low_memory: bool,
     saved: Color32,
 }
 
@@ -25,9 +24,6 @@ impl Default for Settings {
             .unwrap_or(INK);
         Self {
             background,
-            low_memory: config_dir()
-                .and_then(|dir| fs::read_to_string(dir.join("low-memory")).ok())
-                .is_some_and(|text| text.trim() == "true"),
             saved: background,
         }
     }
@@ -35,7 +31,6 @@ impl Default for Settings {
 
 impl Settings {
     pub fn ui(&mut self, ui: &mut egui::Ui) -> std::io::Result<()> {
-        let previous = self.low_memory;
         let (rect, gear) = ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
         gear.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Settings"));
         let gear = gear
@@ -91,17 +86,8 @@ impl Settings {
                         color_picker::Alpha::Opaque,
                     );
                 });
-                ui.separator();
-                ui.checkbox(&mut self.low_memory, "Low memory");
-                ui.small("Limit pages to 2,048 px. Fine detail may soften when zoomed.");
             });
 
-        if previous != self.low_memory {
-            let dir =
-                config_dir().ok_or_else(|| std::io::Error::other("No configuration directory"))?;
-            fs::create_dir_all(&dir)?;
-            fs::write(dir.join("low-memory"), self.low_memory.to_string())?;
-        }
         // Save once after a drag instead of writing on every frame.
         if self.background != self.saved && !ui.input(|i| i.pointer.any_down()) {
             self.saved = self.background;

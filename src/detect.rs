@@ -10,13 +10,13 @@ use std::{error::Error, path::Path, sync::Mutex};
 
 pub type Rect = [u32; 4];
 
-pub fn detect(image: &RgbImage, _use_model: bool, _low_memory: bool) -> Result<Vec<Rect>, String> {
+pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
     #[cfg(feature = "ai")]
     if _use_model {
         let model = crate::asset("model/panels.onnx");
         if model.is_file() {
-            let mut boxes = infer(image, &model, _low_memory)
-                .map_err(|e| format!("Panel detection failed: {e}"))?;
+            let mut boxes =
+                infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
             if boxes.len() >= 2 {
                 order(&mut boxes, false);
                 return Ok(boxes);
@@ -32,28 +32,24 @@ pub fn detect(image: &RgbImage, _use_model: bool, _low_memory: bool) -> Result<V
 }
 
 #[cfg(feature = "ai")]
-fn infer(image: &RgbImage, model: &Path, low_memory: bool) -> Result<Vec<Rect>, Box<dyn Error>> {
-    static SESSION: Mutex<Option<(bool, Session)>> = Mutex::new(None);
+fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
+    static SESSION: Mutex<Option<Session>> = Mutex::new(None);
     let mut cache = SESSION.lock().map_err(|_| "Model unavailable")?;
-    // Drop the previous runtime before allocating a different memory profile.
-    if cache.as_ref().is_some_and(|(low, _)| *low != low_memory) {
-        *cache = None;
-    }
-    if cache.is_none() {
-        let mut builder = Session::builder()?.with_intra_threads(
-            std::thread::available_parallelism().map_or(1, |n| n.get().min(2)),
-        )?;
-        if low_memory {
-            builder = builder
+    let session = match cache.as_mut() {
+        Some(session) => session,
+        None => cache.insert(
+            Session::builder()?
+                .with_intra_threads(
+                    std::thread::available_parallelism().map_or(1, |n| n.get().min(2)),
+                )?
                 .with_execution_providers([ort::ep::CPU::default()
                     .with_arena_allocator(false)
                     .build()])?
                 .with_memory_pattern(false)?
-                .with_prepacking(false)?;
-        }
-        *cache = Some((low_memory, builder.commit_from_file(model)?));
-    }
-    let (_, session) = cache.as_mut().unwrap();
+                .with_prepacking(false)?
+                .commit_from_file(model)?,
+        ),
+    };
 
     // forkger/manga-panel-rfdetr expects stretched RGB in ImageNet-normalized CHW order.
     let rgb = imageops::resize(image, 576, 576, imageops::Triangle);
@@ -216,7 +212,7 @@ mod tests {
         ];
         for bg in [255, 0] {
             let mut img = RgbImage::from_pixel(600, 800, Rgb([bg; 3]));
-            assert_eq!(detect(&img, false, false).unwrap(), [[0, 0, 600, 800]]);
+            assert_eq!(detect(&img, false).unwrap(), [[0, 0, 600, 800]]);
             for [x, y, r, b] in expected {
                 for i in x..r {
                     for j in y..b {
@@ -224,7 +220,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(detect(&img, false, true).unwrap(), expected);
+            assert_eq!(detect(&img, false).unwrap(), expected);
         }
     }
 
@@ -242,8 +238,7 @@ mod tests {
         #[cfg(feature = "ai")]
         if crate::asset("model/panels.onnx").is_file() {
             let model = crate::asset("model/panels.onnx");
-            let mut panels = infer(&image, &model, false).unwrap();
-            assert_eq!(infer(&image, &model, true).unwrap(), panels);
+            let mut panels = infer(&image, &model).unwrap();
             order(&mut panels, false);
             assert_eq!(panels.len(), 5);
             for (actual, target) in panels.iter().flatten().zip(expected.iter().flatten()) {
@@ -270,8 +265,8 @@ mod tests {
                 }
             }
         }
-        let conventional = detect(&image, false, false).unwrap().len();
-        let ai = infer(&image, &crate::asset("model/panels.onnx"), false)
+        let conventional = detect(&image, false).unwrap().len();
+        let ai = infer(&image, &crate::asset("model/panels.onnx"))
             .unwrap()
             .len();
         println!("Bubble across gutter: actual 5, gutter detector {conventional}, RF-DETR {ai}");
@@ -286,11 +281,11 @@ mod tests {
         let image = sample();
         let ai = cfg!(feature = "ai") && crate::asset("model/panels.onnx").is_file();
         let start = Instant::now();
-        let panels = detect(&image, ai, false).unwrap();
+        let panels = detect(&image, ai).unwrap();
         let first = start.elapsed().as_secs_f64() * 1000.;
         let start = Instant::now();
         for _ in 0..20 {
-            assert_eq!(detect(&image, ai, false).unwrap(), panels);
+            assert_eq!(detect(&image, ai).unwrap(), panels);
         }
         let mean = start.elapsed().as_secs_f64() * 1000. / 20.;
         println!(

@@ -35,3 +35,15 @@ CLI,0.3,Lite,low,2,185.027,196.879
 CLI,0.3,AI,low,2,351.645,409.449
 CLI,0.3,Lite,low,3,185.227,197.004
 CLI,0.3,AI,low,3,372.492,416.996
+Home,0.3.1,Lite,adaptive,1,146.242,208.129
+Home,0.3.1,AI,adaptive,1,365.074,422.773
+Home,0.3.1,Lite,adaptive,2,146.594,208.047
+Home,0.3.1,AI,adaptive,2,366.125,410.449
+Home,0.3.1,Lite,adaptive,3,146.934,208.957
+Home,0.3.1,AI,adaptive,3,369.738,428.035
+CLI,0.3.1,Lite,adaptive,1,185.570,197.824
+CLI,0.3.1,AI,adaptive,1,372.629,419.348
+CLI,0.3.1,Lite,adaptive,2,184.914,196.539
+CLI,0.3.1,AI,adaptive,2,372.488,420.719
+CLI,0.3.1,Lite,adaptive,3,185.598,197.445
+CLI,0.3.1,AI,adaptive,3,371.641,408.676

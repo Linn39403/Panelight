@@ -6,9 +6,17 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Resolution {
+    Base,
+    Detail,
+}
+
 #[derive(Default)]
 pub struct Page {
     pub texture: Option<TextureHandle>,
+    pub can_sharpen: bool,
+    pub detail: Option<TextureHandle>,
     pub panels: Vec<detect::Rect>,
     pub error: Option<String>,
 }
@@ -31,8 +39,8 @@ pub(crate) fn texture(ctx: &Context, image: &image::RgbImage) -> TextureHandle {
 /// Each book owns its channels. Closing a book disconnects its workers and drops stale results.
 pub struct OpenBook {
     pub len: usize,
-    load: mpsc::Sender<(usize, bool)>,
-    pub pages: mpsc::Receiver<(usize, bool, Page)>,
+    load: mpsc::Sender<(usize, Resolution)>,
+    pub pages: mpsc::Receiver<(usize, Resolution, Page)>,
     pub loading: bool,
     requests: mpsc::Sender<usize>,
     results: mpsc::Receiver<(usize, Option<TextureHandle>)>,
@@ -49,34 +57,41 @@ impl OpenBook {
         let (publish, pages) = mpsc::channel();
         let worker = source.clone();
         let display = ctx.clone();
-        let device_limit = ctx.input(|i| i.max_texture_side as u32);
+        let detail_limit = ctx.input(|i| i.max_texture_side.min(4096) as u32);
+        let base_limit = detail_limit.min(2048);
         std::thread::spawn(move || {
-            for (index, low_memory) in tasks {
-                let limit = device_limit.min(if low_memory { 2048 } else { 4096 });
+            for (index, resolution) in tasks {
+                let limit = match resolution {
+                    Resolution::Base => base_limit,
+                    Resolution::Detail => detail_limit,
+                };
                 let decoded = worker.lock().unwrap().page_limited(index, limit);
                 let mut page = Page::default();
                 match decoded {
-                    Ok(image) => {
+                    Ok((image, _)) if resolution == Resolution::Detail => {
+                        page.detail = Some(texture(&display, &image));
+                    }
+                    Ok((image, source_edge)) => {
                         // Full-page reading can start before inference finishes.
                         let handle = texture(&display, &image);
                         let early = Page {
                             texture: Some(handle.clone()),
                             ..Page::default()
                         };
-                        if publish.send((index, low_memory, early)).is_err() {
+                        if publish.send((index, resolution, early)).is_err() {
                             break;
                         }
                         display.request_repaint();
                         page.texture = Some(handle);
-                        page.panels =
-                            detect::detect(&image, ai, low_memory).unwrap_or_else(|error| {
-                                page.error = Some(error);
-                                vec![[0, 0, image.width(), image.height()]]
-                            });
+                        page.can_sharpen = source_edge.min(detail_limit) > base_limit;
+                        page.panels = detect::detect(&image, ai).unwrap_or_else(|error| {
+                            page.error = Some(error);
+                            vec![[0, 0, image.width(), image.height()]]
+                        });
                     }
                     Err(e) => page.error = Some(format!("Cannot read page {}. {e}", index + 1)),
                 }
-                if publish.send((index, low_memory, page)).is_err() {
+                if publish.send((index, resolution, page)).is_err() {
                     break;
                 }
                 display.request_repaint();
@@ -108,9 +123,9 @@ impl OpenBook {
         }
     }
 
-    pub fn request(&mut self, index: usize, low_memory: bool) {
+    pub fn request(&mut self, index: usize, resolution: Resolution) {
         if !self.loading && index < self.len {
-            self.loading = self.load.send((index, low_memory)).is_ok();
+            self.loading = self.load.send((index, resolution)).is_ok();
         }
     }
 

@@ -10,6 +10,7 @@ A lightweight Rust comic reader that detects panels and guides you through them 
 - Move with the arrow keys or mouse wheel in either reading direction. Hold **Space** to see the full page.
 - Press **T** for page previews, **F** for focus mode or **B** to bookmark.
 - Click a recent cover to resume at your last panel. The next page loads in the background.
+- Zoom in for sharper detail. Panelight loads it on demand and releases it when you turn the page.
 
 ## Run on Linux
 

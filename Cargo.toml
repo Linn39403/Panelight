@@ -1,6 +1,6 @@
 [package]
 name = "panelight"
-version = "0.3.0"
+version = "0.3.1"
 license = "MIT"
 description = "A lightweight offline comic reader with automatic panel detection"
 repository = "https://github.com/Linn39403/Panelight"

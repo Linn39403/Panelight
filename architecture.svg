@@ -24,7 +24,7 @@
   <rect class="box" x="394" y="162" width="300" height="130" rx="12"/>
   <text x="416" y="200" class="head">Decode each page</text>
   <text x="416" y="234">book.rs · previews.rs</text>
-  <text x="416" y="259">Low memory caps at 2,048 px</text>
+  <text x="416" y="259">2,048 px + detail on demand</text>
   <path class="arrow" d="M694 227H778"/>
   <rect x="780" y="162" width="302" height="130" rx="12" fill="#302b20" stroke="#ffcf56" stroke-width="1.5"/>
   <text x="802" y="200" class="head">Display current page</text>
