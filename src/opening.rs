@@ -26,7 +26,6 @@ struct Prepared {
     position: Position,
     progress: Progress,
     bookmarks: std::io::Result<Vec<Position>>,
-    whole_pages: std::io::Result<Vec<usize>>,
     layouts: std::io::Result<progress::Layouts>,
     volume: volume::Volume,
     recent: std::io::Result<PathBuf>,
@@ -48,7 +47,6 @@ impl Prepared {
         };
         let progress = Progress::open(path);
         let bookmarks = progress.bookmarks();
-        let whole_pages = progress.whole_pages();
         let layouts = progress.layouts();
         let mut position = progress.read().unwrap_or(Position {
             page: 0,
@@ -78,7 +76,6 @@ impl Prepared {
             position,
             progress,
             bookmarks,
-            whole_pages,
             layouts,
             volume,
             recent,
@@ -171,10 +168,6 @@ impl Reader {
         self.layouts = ready.layouts.unwrap_or_else(|e| {
             self.error = Some(format!("Could not read custom panels. {e}"));
             progress::Layouts::new()
-        });
-        self.whole_pages = ready.whole_pages.unwrap_or_else(|e| {
-            self.error = Some(format!("Could not read page layouts. {e}"));
-            Vec::new()
         });
         self.pending_recent = None;
         match ready.recent {

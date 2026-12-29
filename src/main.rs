@@ -82,7 +82,6 @@ struct Reader {
     progress: Option<Progress>,
     resume_failed: bool,
     bookmarks: Vec<Position>,
-    whole_pages: Vec<usize>,
     layouts: progress::Layouts,
     editor: Option<editor::Editor>,
     volume: volume::Volume,
@@ -124,7 +123,6 @@ impl Reader {
             progress: None,
             resume_failed: false,
             bookmarks: Vec::new(),
-            whole_pages: Vec::new(),
             layouts: progress::Layouts::new(),
             editor: None,
             volume: volume::Volume::default(),
@@ -253,19 +251,11 @@ impl Reader {
                 page.panels = original;
             }
             detect::order(&mut page.panels, self.rtl);
-            if let Some(texture) = &page.texture {
-                let [w, h] = texture.size();
-                let corrected = if self.is_whole() {
-                    Some(vec![[0, 0, w as u32, h as u32]])
-                } else {
-                    self.layouts
-                        .get(&self.page)
-                        .filter(|saved| saved.size == [w, h])
-                        .map(|saved| saved.panels.clone())
-                };
-                if let Some(panels) = corrected {
-                    page.automatic = Some(std::mem::replace(&mut page.panels, panels));
-                }
+            if let Some(saved) = self.layouts.get(&self.page)
+                && let Some(texture) = &page.texture
+                && saved.size == texture.size()
+            {
+                page.automatic = Some(std::mem::replace(&mut page.panels, saved.panels.clone()));
             }
             self.panel = self.panel.min(page.panels.len() - 1);
         }
@@ -283,10 +273,6 @@ impl Reader {
         );
     }
 
-    fn is_whole(&self) -> bool {
-        self.whole_pages.binary_search(&self.page).is_ok()
-    }
-
     fn at_end(&self) -> bool {
         self.volume.available()
             && self
@@ -295,35 +281,6 @@ impl Reader {
                 .is_some_and(|book| self.page + 1 == book.len)
             && self.position().is_some()
             && (!self.guided || self.panel + 1 == self.current.panels.len())
-    }
-
-    fn toggle_whole_page(&mut self, ctx: &Context) {
-        let whole = !self.is_whole();
-        if self.current.panels.is_empty()
-            || (whole && self.current.panels.len() < 2 && self.current.automatic.is_none())
-        {
-            return;
-        }
-        let Some(progress) = &self.progress else {
-            return;
-        };
-        match progress.set_whole_page(self.page, whole) {
-            Ok(pages) => {
-                self.whole_pages = pages;
-                let page = std::mem::take(&mut self.current);
-                self.display(page);
-                self.select(0);
-                if self.focus_mode {
-                    let text = if whole {
-                        "Page kept whole"
-                    } else {
-                        "Panels restored"
-                    };
-                    self.notice = Some((text, ctx.input(|i| i.time) + 1.2));
-                }
-            }
-            Err(e) => self.error = Some(format!("Could not save this page layout. {e}")),
-        }
     }
 
     fn schedule(&mut self) {
@@ -541,7 +498,7 @@ impl Reader {
         }
         if once(ctx, Key::B, Modifiers::NONE) {
             self.peek_at = None;
-            if let Some(place) = self.bookmark_position() {
+            if let Some(place) = self.position() {
                 self.toggle_bookmark(ctx, place);
             }
             return;
@@ -549,9 +506,6 @@ impl Reader {
         self.space(ctx);
         if self.peek_at.is_some() {
             return;
-        }
-        if once(ctx, Key::W, Modifiers::NONE) {
-            self.toggle_whole_page(ctx);
         }
         if once(ctx, Key::E, Modifiers::NONE) {
             self.begin_edit();
@@ -899,25 +853,7 @@ impl Reader {
             }
             return;
         }
-        let whole = self.is_whole();
         if self.filmstrip.is_none()
-            && (self.current.automatic.is_some() || self.current.panels.len() > 1)
-            && ui
-                .add_sized(
-                    [144., 32.],
-                    Button::new(if whole {
-                        "Restore panels"
-                    } else {
-                        "Keep page whole"
-                    }),
-                )
-                .on_hover_text("Change Guided reading on this page only · W")
-                .clicked()
-        {
-            self.toggle_whole_page(ui.ctx());
-        }
-        if !whole
-            && self.filmstrip.is_none()
             && !self.current.panels.is_empty()
             && ui
                 .add_sized([144., 32.], Button::new("Edit panels"))
@@ -1702,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_order_survives_direction_changes_and_whole_page_override() {
+    fn manual_order_survives_direction_changes_and_redisplay() {
         let ctx = Context::default();
         let mut reader = Reader::new();
         let custom = vec![[10, 0, 20, 10], [0, 0, 10, 10], [0, 10, 20, 20]];
@@ -1726,42 +1662,9 @@ mod tests {
             reader.current.automatic.as_ref().unwrap()[0],
             [10, 0, 20, 20]
         );
-        reader.whole_pages.push(0);
-        let page = std::mem::take(&mut reader.current);
-        reader.display(page);
-        assert_eq!(reader.current.panels, [[0, 0, 20, 20]]);
-        reader.whole_pages.clear();
         let page = std::mem::take(&mut reader.current);
         reader.display(page);
         assert_eq!(reader.current.panels, custom);
-    }
-
-    #[test]
-    fn whole_page_survives_lookahead_and_leaves_other_pages_guided() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        let panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
-        reader.whole_pages.push(1);
-        reader.ahead = Page {
-            texture: Some(previews::texture(&ctx, &image::RgbImage::new(40, 20))),
-            panels: panels.clone(),
-            ..Default::default()
-        };
-        reader.step(&ctx, true, true);
-        assert_eq!(reader.current.panels, [[0, 0, 40, 20]]);
-        reader.step(&ctx, false, false);
-        reader.display(Page {
-            panels: panels.clone(),
-            ..Default::default()
-        });
-        assert!(reader.guided);
-        assert_eq!(reader.panel, 1);
-        reader.step(&ctx, true, false);
-        assert_eq!(reader.current.panels, [[0, 0, 40, 20]]);
-        reader.whole_pages.clear();
-        let current = std::mem::take(&mut reader.current);
-        reader.display(current);
-        assert_eq!(reader.current.panels, panels);
     }
 
     #[test]

@@ -113,8 +113,7 @@ impl Editor {
 
 impl Reader {
     pub(super) fn begin_edit(&mut self) {
-        if self.is_whole()
-            || self.current.panels.is_empty()
+        if self.current.panels.is_empty()
             || self.position().is_none()
             || self.opening.target.is_some()
         {

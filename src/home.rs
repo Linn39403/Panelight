@@ -251,7 +251,6 @@ impl Reader {
         self.remember();
         self.book = None;
         self.progress = None;
-        self.whole_pages = Vec::new();
         self.layouts.clear();
         self.editor = None;
         self.volume = volume::Volume::default();

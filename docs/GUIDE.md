@@ -43,8 +43,7 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Show the page sidebar | Choose Pages or press P, then click a numbered thumbnail. Press P again to return to Panels. |
 | Jump to a page | Click the page counter or press Ctrl+G. Enter a page number and press Enter or click Go. Escape cancels. |
 | Return after a jump | Press Backspace or click Back to reading. Panelight restores one previous view, including zoom and pan, after a page jump, thumbnail selection or bookmark visit. Ordinary page turns leave it available. |
-| Fix a page split by mistake | Press W or click Keep page whole under Panels. Guided reading continues on the next page. Press W again on the corrected page to restore the previous layout. Both editions remember this choice for that comic. |
-| Correct individual panels | Press E or click Edit panels. If you kept the page whole, press W to restore its panels first. |
+| Correct individual panels | Press E or click Edit panels. Use Merge with next to fix a mistaken split. |
 | Find the next volume | On the last panel or final full page of an archive or PDF, press N or click Next volume. Check the suggested filename. Press Enter to open or Escape to cancel. |
 | Switch guided and full-page views | G, or double-click a panel |
 | Return to full page | Escape |
@@ -75,7 +74,7 @@ Select a panel on the page. Choose a horizontal or vertical split and click wher
 
 **Save** applies your changes. **Cancel** or Escape discards the draft. To remove a correction, choose **Reset to automatic** and save. Manual order takes priority over automatic reading direction. Both editions share the corrections locally. The original comic stays untouched.
 
-Panelight keeps page numbers in `whole-pages` and edited rectangles in `layouts` under the same state folder as bookmarks. Each list has a 64 KiB limit per comic. Custom rectangles apply only when the decoded page dimensions match the saved layout.
+Panelight saves edited rectangles in `layouts` under the same state folder as bookmarks, with a 64 KiB limit per comic. Custom rectangles apply only when the decoded page dimensions match the saved layout.
 
 ## Next volume
 

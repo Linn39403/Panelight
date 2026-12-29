@@ -26,14 +26,6 @@ impl Reader {
         self.bookmarks_open = true;
     }
 
-    pub(super) fn bookmark_position(&self) -> Option<Position> {
-        let mut position = self.position()?;
-        if self.is_whole() {
-            position.guided = false;
-        }
-        Some(position)
-    }
-
     fn marked(&self, position: Position) -> bool {
         self.bookmarks.iter().any(|p| p.same_place(position))
     }
@@ -82,7 +74,7 @@ impl Reader {
     }
 
     pub(super) fn bookmark_controls(&mut self, ui: &mut Ui) {
-        let position = self.bookmark_position();
+        let position = self.position();
         let active = position.is_some_and(|p| self.marked(p));
         ui.horizontal(|ui| {
             let label = if active {
@@ -135,7 +127,7 @@ impl Reader {
         let mut jump = None;
         let mut remove = None;
         let count = self.book.as_ref().map_or(0, |b| b.len);
-        let current = self.bookmark_position();
+        let current = self.position();
         let modal = Modal::new(Id::new("bookmarks"))
             .frame(Frame::NONE.fill(BAR).inner_margin(20).corner_radius(12))
             .show(ctx, |ui| {

@@ -312,19 +312,6 @@ impl Progress {
         Ok(items)
     }
 
-    pub fn whole_pages(&self) -> io::Result<Vec<usize>> {
-        let bytes = read_list(&self.list_file("whole-pages")?)?;
-        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid whole-page data");
-        let mut pages = std::str::from_utf8(&bytes)
-            .map_err(|_| invalid())?
-            .lines()
-            .map(|line| line.parse().map_err(|_| invalid()))
-            .collect::<io::Result<Vec<usize>>>()?;
-        pages.sort_unstable();
-        pages.dedup();
-        Ok(pages)
-    }
-
     pub fn layouts(&self) -> io::Result<Layouts> {
         let bytes = read_list(&self.list_file("layouts")?)?;
         std::str::from_utf8(&bytes)
@@ -358,22 +345,6 @@ impl Progress {
         )?;
         Ok(layouts)
     }
-
-    pub fn set_whole_page(&self, page: usize, whole: bool) -> io::Result<Vec<usize>> {
-        let file = self.list_file("whole-pages")?;
-        let dir = file.parent().unwrap();
-        let _lock = lock_list(dir.parent().unwrap(), "whole-pages.lock")?;
-        let mut pages = self.whole_pages()?;
-        match pages.binary_search(&page) {
-            Err(i) if whole => pages.insert(i, page),
-            Ok(i) if !whole => {
-                pages.remove(i);
-            }
-            _ => return Ok(pages),
-        }
-        write_list(&file, pages.iter().map(|p| format!("{p}\n")))?;
-        Ok(pages)
-    }
 }
 
 #[cfg(test)]
@@ -396,35 +367,6 @@ mod tests {
         assert_eq!(saved[&4].panels[0], [4, 0, 8, 8]);
         assert!(book.set_layout(4, None).unwrap().is_empty());
         assert!(book.layouts().unwrap().is_empty());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn whole_pages_are_per_comic_and_reversible_across_readers() {
-        let dir = env::temp_dir().join(format!("panelight-whole-{}", std::process::id()));
-        let reader = |key| Progress {
-            file: Some(dir.join("positions").join(key)),
-            last: None,
-        };
-        let book = reader("first");
-        let other = reader("first");
-        assert!(book.whole_pages().unwrap().is_empty());
-        assert_eq!(book.set_whole_page(718, true).unwrap(), [718]);
-        assert_eq!(other.set_whole_page(0, true).unwrap(), [0, 718]);
-        assert_eq!(book.set_whole_page(718, true).unwrap(), [0, 718]);
-        assert_eq!(reader("first").whole_pages().unwrap(), [0, 718]);
-        assert!(reader("second").whole_pages().unwrap().is_empty());
-        assert!(book.bookmarks().unwrap().is_empty());
-        assert_eq!(book.set_whole_page(718, false).unwrap(), [0]);
-        assert_eq!(other.set_whole_page(718, false).unwrap(), [0]);
-        assert!(other.set_whole_page(0, false).unwrap().is_empty());
-        let file = dir.join("whole-pages/first");
-        assert!(!file.exists());
-        for bad in [b"0\nbroken\n".to_vec(), vec![0; LIST_BYTES + 1]] {
-            fs::write(&file, &bad).unwrap();
-            assert!(book.set_whole_page(0, false).is_err());
-            assert_eq!(fs::read(&file).unwrap(), bad);
-        }
         fs::remove_dir_all(dir).unwrap();
     }
 

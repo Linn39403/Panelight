@@ -3,13 +3,14 @@
 ## 0.4.0
 
 - Edit panels with E. Split, merge or change reading order, then save locally or restore automatic detection.
+- Removed the W shortcut and Keep page whole button. Earlier whole-page overrides are ignored. Existing panel edits still apply.
 - See page progress on recent covers. The existing cover worker calculates the percentage.
 - Press N at the end of an archive or PDF to check the folder for the next volume. Confirm the filename before opening.
 - Linux packages include a per-user Open With installer. Run `./desktop.sh install` or `./desktop.sh uninstall` from the extracted folder.
 
 ## 0.3.2
 
-- Press W to keep a misdetected page whole. Press it again to restore automatic panels. The choice is local to that page and shared by Lite and AI.
+- Added a per-page override for mistaken splits, later removed in 0.4.0.
 - Zoom toward the pointer with Ctrl+wheel or a pinch.
 - Press Backspace to return to the view before the last jump, including the panel, reading direction, zoom and pan.
 
