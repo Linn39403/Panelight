@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Package a native release build from the repository root.
+set -eo pipefail
+edition=${1:?Expected Lite or AI}
+case "$(uname -s)" in
+    Linux) platform=Linux-x64 ;;
+    Darwin) platform=macOS-arm64 ;;
+    MINGW*|MSYS*) platform=Windows-x64 ;;
+    *) exit 1 ;;
+esac
+name="Panelight-$edition-$platform"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+out="$stage/$name"
+mkdir -p "$out/assets" dist
+cp LICENSE PERFORMANCE.md RAM.csv SAMPLE_PROMPT.txt architecture.svg "$out/"
+sed '/^\[Guided reading\]/d' GUIDE.md > "$out/GUIDE.md"
+cp -R assets/sample assets/panelight.svg "$out/assets/"
+features=()
+if [[ $edition == AI ]]; then
+    features=(--features ai)
+    mkdir "$out/assets/model"
+    cp assets/model/{panels.onnx,LICENSE,NOTICE,ONNXRuntime.txt} "$out/assets/model/"
+    for lib in target/release/*.{dll,dylib,so,so.*}; do
+        if [[ -f $lib ]]; then cp -L "$lib" "$out/"; fi
+    done
+elif [[ $edition != Lite ]]; then
+    exit 1
+fi
+
+# Include the license files supplied by each runtime dependency and bundled font.
+registry="${CARGO_HOME:-$HOME/.cargo}/registry/src"
+cargo tree --locked -e normal --prefix none -f '{p} {l}' "${features[@]}" |
+    sed '1d; s/ (\*)$//' | sort -u |
+    while read -r crate version license; do
+        printf '\n%s %s %s\n' "$crate" "$version" "$license"
+        for file in "$registry"/*/"$crate-${version#v}"/{LICENSE*,LICENCE*,COPYING*,NOTICE*,fonts/*.txt}; do
+            if [[ -f $file ]]; then cat "$file"; printf '\n'; fi
+        done
+    done > "$out/ThirdPartyNotices.txt"
+
+if [[ $platform == Windows-x64 ]]; then
+    cp target/release/panelight.exe "$out/"
+    # Windows ships bsdtar with ZIP support.
+    /c/Windows/System32/tar.exe -a -cf "dist/$name.zip" -C "$(cygpath -w "$stage")" "$name"
+else
+    cp target/release/panelight "$out/"
+    tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
+fi

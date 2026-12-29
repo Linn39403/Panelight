@@ -1,0 +1,61 @@
+# Linux trial measurements
+
+## v0.3 RAM comparison
+
+For the same comic opened from Home, **Low memory reduced settled RAM by 39% in Lite and 44% in AI** compared with v0.2. Normal mode stayed within 1% of v0.2 on this test. For a laptop with limited memory, try Lite with Low memory turned on.
+
+All values are MiB of resident memory for the Panelight process. Each entry is the median of three fresh launches. The percentage compares v0.3 Low memory with v0.2 for that launch route and edition.
+
+| Launch | Edition | Reading | v0.2 | v0.3 normal | v0.3 low | Change |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Home | Lite | Settled | 240.7 | 240.1 | 146.3 | -39.2% |
+| Home | Lite | Peak | 281.1 | 280.3 | 207.9 | -26.0% |
+| Home | AI | Settled | 621.0 | 625.8 | 347.3 | -44.1% |
+| Home | AI | Peak | 621.0 | 625.8 | 412.3 | -33.6% |
+| CLI | Lite | Settled | 186.7 | 240.1 | 185.0 | -0.9% |
+| CLI | Lite | Peak | 198.4 | 280.1 | 196.9 | -0.8% |
+| CLI | AI | Settled | 563.9 | 609.6 | 372.1 | -34.0% |
+| CLI | AI | Peak | 563.9 | 609.6 | 417.0 | -26.1% |
+
+**Why launch method matters.** Home means clicking a cover in Recently opened. CLI means passing the same archive directly to the executable. In v0.2, opening a file before the first UI frame used egui’s 2,048 px initial texture limit. That made direct launches use less memory than Home. In v0.3 normal mode, both routes allow up to 4,096 px on this machine. Direct launches can consequently use more RAM than v0.2. Choose Low memory for the 2,048 px cap in both routes.
+
+### How we measured
+
+- The test machine ran Ubuntu 24.04 x86-64 on an Intel Core Ultra 7 165U. Each release binary ran in a fresh Xvfb display at 1,280 × 900 with Mesa llvmpipe software rendering. The app used a 1,160 × 800 window and isolated configuration and reading history.
+- The test CBZ contained six distinct 2,700 × 4,050 RGB bitmap pages with two colored panels per page. We kept Guided mode on the first panel, sidebar visible, with the next page prepared. We verified the displayed pixels and checked model access for each edition.
+- We sampled Linux `/proc/<pid>/status` after at least six seconds and at least two seconds of near-idle CPU usage. Settled is `VmRSS`. Peak is `VmHWM` through that point, including startup. The figures include resident shared libraries and exclude the separate display server. See [individual measurements](RAM.csv).
+- These are single-machine measurements for a large synthetic comic. Smaller pages may save less. Source image decoding, PDF file contents, graphics drivers and briefly holding two books while switching can affect peak use. A mode switch in a running process may release memory more slowly than a fresh launch.
+
+Low memory retains next-page preparation. The AI build also disables the ONNX CPU memory arena, memory pattern caching and weight prepacking in this mode. Reducing cached work can increase processing time. No new runtime dependencies were added.
+
+## v0.2 reading controls
+
+The stripped Linux executables grew by 35,648 bytes for Lite and 36,256 bytes for AI compared with the preceding hover-scroll build on this machine. This measures file size only. The update adds no dependencies, models or worker threads. Peek draws the existing page texture. Bookmarks use small local records and the list renders only visible rows.
+
+## Initial detector trial
+
+Intel Core Ultra 7 165U, Ubuntu 24.04 x86-64, 1024 × 1536 RGB sample. Timings exclude file decoding, rendering and UI work. Each run is a separate release test process pinned to logical CPU 0 with `taskset -c 0`. The AI edition normally permits up to two inference threads. Memory is the resident set of the complete app seven seconds after starting in Xvfb with software rendering, pinned to logical CPU 4. Graphics drivers and shared libraries affect these figures.
+
+| Measure | Lite | AI |
+| --- | ---: | ---: |
+| Compressed package, decimal MB | 11.95 | 130.70 |
+| First detection | 3.1 ms | 1411.7 ms |
+| Mean of 20 subsequent detections | 3.1 ms | 1243.0 ms |
+| App RSS after opening sample | 120 MiB | 409 MiB |
+| Panels found on sample (5 expected) | 5 | 5 |
+| Panels found with a test bubble crossing one divider (5 expected) | 4 | 5 |
+
+These are single-machine measurements. Repeat with representative books on lower-end hardware before setting system requirements. Both editions wait for input while idle. The displayed panel changes without another detector call on the same page.
+
+See [the guide](GUIDE.md#source-builds) for the commands. The extra test bubble exists only in the detector test. The packaged sample is unchanged.
+
+## Prepared page turns
+
+The reader now prepares one page in advance. On the same Linux machine, five separate launches per AI build gave these results for turning from page 1 to page 2 in guided mode.
+
+| AI build | Median | Range |
+| --- | ---: | ---: |
+| Detect on page turn | 531.7 ms | 481.5–804.8 ms |
+| Prepare the next page while reading | 4.5 ms | 4.1–4.6 ms |
+
+The test used an 18-page synthetic CBZ with distinct 1000 × 1500 images. After CPU activity settled, the harness measured the interval from an XTest Right key to the first XDamage update showing the expected canvas color in Xvfb. The interval excludes preparation time and physical display latency. A reader who moves faster than detection will still see a delay. Keeping a second texture ready can increase memory use compared with the original single-page trial above.

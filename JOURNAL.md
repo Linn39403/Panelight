@@ -1,0 +1,15 @@
+# Panelight development journal
+
+## 0.3.0
+
+- Comics open in the background. Readers can cancel a pending open and keep reading the current book.
+- Both editions share the Low memory preference. See the [Linux RAM comparison](PERFORMANCE.md) for the costs and savings.
+- Added native build and test jobs for Linux x64, Windows x64 and Apple Silicon macOS. Linux is the primary desktop. The other two need hands-on desktop testing.
+
+## 0.2
+
+- Added hold-to-peek, focus mode and bookmarks shared across editions.
+
+## First Linux builds
+
+- Introduced Lite gutter detection and optional local AI detection, guided and full-page reading, recent covers, page previews and automatic resume.

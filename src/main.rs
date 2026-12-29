@@ -1,0 +1,1291 @@
+mod book;
+mod bookmarks;
+mod detect;
+mod filmstrip;
+mod home;
+mod opening;
+mod previews;
+mod progress;
+mod settings;
+use previews::Page;
+use progress::{Position, Progress};
+
+use book::Book;
+use eframe::egui::{self, *};
+use std::{path::PathBuf, time::Duration};
+
+const GOLD: Color32 = Color32::from_rgb(255, 205, 85);
+const BAR: Color32 = Color32::from_rgb(30, 33, 42);
+const INK: Color32 = Color32::from_rgb(16, 18, 24);
+const MUTED: Color32 = Color32::from_rgb(166, 175, 194);
+
+fn asset(name: &str) -> PathBuf {
+    let local = std::env::current_exe().unwrap().with_file_name("assets");
+    if local.is_dir() {
+        local.join(name)
+    } else {
+        PathBuf::from("assets").join(name)
+    }
+}
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(if cfg!(feature = "ai") {
+                "Panelight AI"
+            } else {
+                "Panelight Lite"
+            })
+            .with_inner_size([1160., 800.])
+            .with_min_inner_size([780., 480.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Panelight",
+        options,
+        Box::new(|cc| {
+            let ctx = &cc.egui_ctx;
+            ctx.set_visuals(Visuals::dark());
+            ctx.global_style_mut(|s| {
+                s.scroll_animation = egui::style::ScrollAnimation::none();
+                s.animation_time = 0.;
+                s.spacing.button_padding = vec2(12., 8.);
+                s.spacing.item_spacing = vec2(9., 8.);
+                s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(47, 52, 65);
+                s.visuals.selection.bg_fill = GOLD;
+                s.visuals.selection.stroke.color = INK;
+                s.visuals.override_text_color = Some(Color32::from_gray(238));
+                s.text_styles
+                    .insert(TextStyle::Button, FontId::proportional(15.));
+                s.text_styles
+                    .insert(TextStyle::Body, FontId::proportional(15.));
+            });
+            let mut reader = Reader::new();
+            if let Some(path) = std::env::args_os().nth(1) {
+                reader.open(ctx, path.into());
+            }
+            Ok(Box::new(reader))
+        }),
+    )
+}
+
+struct Reader {
+    opening: opening::Opening,
+    home: Option<home::Home>,
+    pending_recent: Option<PathBuf>,
+    book: Option<previews::OpenBook>,
+    progress: Option<Progress>,
+    resume_failed: bool,
+    bookmarks: Vec<Position>,
+    bookmarks_open: bool,
+    focus_mode: bool,
+    peek_at: Option<f64>,
+    notice: Option<(&'static str, f64)>,
+    filmstrip: Option<usize>,
+    edge_scroll: Option<(bool, f64)>,
+    pages_tab: bool,
+    reveal_page: bool,
+    reveal_panel: bool,
+    wheel_delta: f32,
+    jump: Option<String>,
+    title: String,
+    page: usize,
+    current: Page,
+    ahead: Page,
+    settings: settings::Settings,
+    panel: usize,
+    guided: bool,
+    rtl: bool,
+    ai: bool,
+    zoom: f32,
+    pan: Vec2,
+    error: Option<String>,
+}
+
+impl Reader {
+    fn new() -> Self {
+        Self {
+            opening: opening::Opening::default(),
+            home: None,
+            pending_recent: None,
+            book: None,
+            progress: None,
+            resume_failed: false,
+            bookmarks: Vec::new(),
+            bookmarks_open: false,
+            focus_mode: false,
+            peek_at: None,
+            notice: None,
+            filmstrip: None,
+            edge_scroll: None,
+            pages_tab: false,
+            reveal_page: false,
+            reveal_panel: true,
+            wheel_delta: 0.,
+            jump: None,
+            title: String::new(),
+            page: 0,
+            current: Page::default(),
+            ahead: Page::default(),
+            settings: settings::Settings::default(),
+            panel: 0,
+            guided: true,
+            rtl: false,
+            ai: cfg!(feature = "ai") && asset("model/panels.onnx").is_file(),
+            zoom: 1.,
+            pan: Vec2::ZERO,
+            error: None,
+        }
+    }
+
+    fn remember(&mut self) {
+        if self.current.texture.is_none() {
+            return;
+        }
+        // Opening the container alone doesn't mean its contents were readable.
+        if let Some(path) = self.pending_recent.take()
+            && let Err(e) = progress::record(&path)
+        {
+            self.error = Some(format!("Could not save recent comics. {e}"));
+        }
+        let Some(position) = self.position() else {
+            return;
+        };
+        let Some(progress) = &mut self.progress else {
+            return;
+        };
+        if !self.resume_failed
+            && let Err(e) = progress.save(position)
+        {
+            self.error = Some(format!("Could not save reading position. {e}"));
+            self.resume_failed = true;
+        }
+    }
+
+    fn position(&self) -> Option<Position> {
+        self.current.texture.as_ref()?;
+        if self.current.error.is_some()
+            || self.panel == usize::MAX
+            || (self.guided && self.panel >= self.current.panels.len())
+        {
+            return None;
+        }
+        Some(Position {
+            page: self.page,
+            panel: self.panel,
+            rtl: self.rtl,
+            guided: self.guided,
+        })
+    }
+
+    fn load(&mut self, ctx: &Context, page: usize, last: bool) {
+        if self.book.as_ref().is_none_or(|book| page >= book.len) {
+            return;
+        }
+        self.jump = None;
+        self.filmstrip = None;
+        self.error = None;
+        self.reveal_page = true;
+        self.reveal_panel = true;
+        self.panel = if last { usize::MAX } else { 0 };
+        self.fit();
+
+        // Promote the prepared page, including its texture. Going back one page
+        // makes the previous selection the new lookahead.
+        let current = if page == self.page + 1 {
+            std::mem::take(&mut self.ahead)
+        } else {
+            Page::default()
+        };
+        self.ahead = if page + 1 == self.page {
+            std::mem::take(&mut self.current)
+        } else {
+            Page::default()
+        };
+        self.page = page;
+        self.display(current);
+        self.schedule();
+        ctx.request_repaint();
+    }
+
+    fn display(&mut self, mut page: Page) {
+        if !page.panels.is_empty() {
+            detect::order(&mut page.panels, self.rtl);
+            self.panel = self.panel.min(page.panels.len() - 1);
+        }
+        if page.error.is_some() {
+            self.error = page.error.clone();
+        }
+        self.current = page;
+    }
+
+    fn reload_pages(&mut self) {
+        self.current = Page::default();
+        self.ahead = Page::default();
+        self.reveal_panel = true;
+        self.schedule();
+    }
+
+    fn schedule(&mut self) {
+        let Some(book) = &mut self.book else { return };
+        if !self.current.ready() {
+            book.request(self.page, self.settings.low_memory);
+        } else if !self.ahead.ready() {
+            book.request(self.page + 1, self.settings.low_memory);
+        }
+    }
+
+    fn receive(&mut self) {
+        while let Some((index, low_memory, page)) = self
+            .book
+            .as_ref()
+            .and_then(|book| book.pages.try_recv().ok())
+        {
+            let ready = page.ready();
+            // Finish outstanding work, but never promote an old resolution.
+            if low_memory == self.settings.low_memory {
+                if index == self.page {
+                    self.display(page);
+                } else if index == self.page + 1 {
+                    self.ahead = page;
+                }
+            }
+            if ready {
+                self.book.as_mut().unwrap().loading = false;
+                self.schedule();
+            }
+        }
+    }
+
+    fn fit(&mut self) {
+        self.peek_at = None;
+        self.pan = Vec2::ZERO;
+        self.zoom = 1.;
+    }
+
+    fn select(&mut self, index: usize) {
+        self.guided = true;
+        self.reveal_panel = true;
+        self.panel = index;
+        self.fit();
+    }
+
+    fn step(&mut self, ctx: &Context, next: bool, by_page: bool) {
+        if self.guided && !by_page && self.book.is_some() && !self.current.ready() {
+            return;
+        }
+        if self.guided && !by_page && !self.current.panels.is_empty() {
+            let i = self.panel.wrapping_add_signed(if next { 1 } else { -1 });
+            if i < self.current.panels.len() {
+                self.select(i);
+                return;
+            }
+        }
+        let index = self.page.wrapping_add_signed(if next { 1 } else { -1 });
+        self.load(ctx, index, self.guided && !next && !by_page);
+    }
+
+    fn pick(&mut self, ctx: &Context, folder: bool) {
+        let dialog = rfd::FileDialog::new();
+        let path = if folder {
+            dialog.pick_folder()
+        } else {
+            let extensions: Vec<_> = book::EXTENSIONS
+                .iter()
+                .flat_map(|ext| [ext.to_string(), ext.to_ascii_uppercase()])
+                .collect();
+            dialog
+                .add_filter("Comics and images", &extensions)
+                .add_filter("All files", &["*"])
+                .pick_file()
+        };
+        if let Some(path) = path {
+            self.open(ctx, path)
+        }
+    }
+
+    fn space(&mut self, ctx: &Context) {
+        let now = ctx.input(|i| i.time);
+        if once(ctx, Key::Space, Modifiers::NONE) {
+            self.peek_at = Some(now + 0.22);
+        }
+        ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space));
+        let Some(deadline) = self.peek_at else { return };
+        if ctx.input(|i| i.key_released(Key::Space)) {
+            self.peek_at = None;
+            if now < deadline {
+                self.step(ctx, true, false);
+            }
+        } else if now < deadline {
+            ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+        }
+    }
+
+    fn toggle_focus(&mut self) {
+        self.focus_mode = !self.focus_mode;
+        self.notice = None;
+        self.filmstrip = None;
+        self.peek_at = None;
+        self.reveal_panel = true;
+        self.reveal_page = true;
+        self.wheel_delta = 0.;
+    }
+
+    fn keys(&mut self, ctx: &Context) {
+        if Popup::is_any_open(ctx) {
+            self.peek_at = None;
+            return;
+        }
+        if self.bookmarks_open {
+            if once(ctx, Key::B, Modifiers::COMMAND) {
+                self.bookmarks_open = false;
+            }
+            return;
+        }
+        let pressed = |key| ctx.input(|i| i.key_pressed(key));
+        if self.opening.target.is_some() && pressed(Key::Escape) {
+            self.opening.cancel();
+            return;
+        }
+        if let Some(path) = ctx.input(|i| Some(i.raw.dropped_files.first()?.path().to_owned())) {
+            self.open(ctx, path);
+        }
+        if !ctx.input(|i| i.focused) {
+            self.peek_at = None;
+            return;
+        }
+        if pressed(Key::O) && ctx.input(|i| i.modifiers.command) {
+            self.pick(ctx, ctx.input(|i| i.modifiers.shift));
+        }
+        if pressed(Key::F11) {
+            let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or_default());
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::H)) {
+            self.go_home();
+        }
+        if self.book.is_none() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::G)) {
+            self.begin_jump(ctx);
+        }
+        if self.jump.is_some() {
+            if pressed(Key::Escape) {
+                self.jump = None;
+            }
+            return;
+        }
+        if once(ctx, Key::F, Modifiers::NONE) {
+            self.toggle_focus();
+            return;
+        }
+        if once(ctx, Key::B, Modifiers::COMMAND) {
+            self.open_bookmarks();
+            return;
+        }
+        let shortcut = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        if shortcut(Key::T) {
+            self.toggle_strip();
+            return;
+        }
+        if let Some(focus) = self.filmstrip {
+            if shortcut(Key::Escape) {
+                self.toggle_strip();
+            } else if shortcut(Key::Enter) || once(ctx, Key::Space, Modifiers::NONE) {
+                self.commit_preview(ctx, focus);
+            } else if shortcut(Key::ArrowRight) {
+                self.browse(!self.rtl);
+            } else if shortcut(Key::ArrowLeft) {
+                self.browse(self.rtl);
+            } else if pressed(Key::PageDown) || pressed(Key::PageUp) {
+                self.browse(pressed(Key::PageDown));
+            }
+            return;
+        }
+        if self.focus_mode && shortcut(Key::Escape) {
+            self.toggle_focus();
+            return;
+        }
+        if once(ctx, Key::B, Modifiers::NONE) {
+            self.peek_at = None;
+            if let Some(place) = self.position() {
+                self.toggle_bookmark(ctx, place);
+            }
+            return;
+        }
+        self.space(ctx);
+        if self.peek_at.is_some() {
+            return;
+        }
+        if shortcut(Key::P) {
+            self.focus_mode = false;
+            self.pages_tab = !self.pages_tab;
+            self.reveal_page = true;
+            self.reveal_panel = true;
+        }
+        if shortcut(Key::ArrowRight) {
+            self.step(ctx, !self.rtl, false);
+        } else if shortcut(Key::ArrowLeft) {
+            self.step(ctx, self.rtl, false);
+        }
+        if pressed(Key::PageDown) || pressed(Key::PageUp) {
+            self.step(ctx, pressed(Key::PageDown), true);
+        }
+        if pressed(Key::Escape) || pressed(Key::G) {
+            self.guided = !pressed(Key::Escape) && !self.guided;
+            self.fit();
+        }
+        if pressed(Key::Num0) {
+            self.fit()
+        }
+    }
+
+    fn begin_jump(&mut self, ctx: &Context) {
+        self.notice = None;
+        self.focus_mode = false;
+        self.peek_at = None;
+        self.filmstrip = None;
+        self.jump = Some(String::new());
+        ctx.memory_mut(|m| m.request_focus(Id::new("jump")));
+        ctx.request_repaint();
+    }
+
+    fn wheel(&mut self, ui: &Ui) {
+        if Popup::is_any_open(ui.ctx())
+            || self.bookmarks_open
+            || self.peek_at.is_some()
+            || self.jump.is_some()
+            || !ui.rect_contains_pointer(ui.max_rect())
+        {
+            return;
+        }
+        // Raw wheel events count each notch once. Smoothed deltas span several frames.
+        let delta = ui.input(|i| {
+            i.events
+                .iter()
+                .map(|event| match event {
+                    Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        let movement = if self.filmstrip.is_some() && delta.x.abs() > delta.y.abs()
+                        {
+                            delta.x
+                        } else {
+                            delta.y
+                        };
+                        match unit {
+                            MouseWheelUnit::Point => movement / 60.,
+                            MouseWheelUnit::Line | MouseWheelUnit::Page => movement,
+                        }
+                    }
+                    _ => 0.,
+                })
+                .sum::<f32>()
+        });
+        if delta * self.wheel_delta < 0. {
+            self.wheel_delta = 0.;
+        }
+        self.wheel_delta += delta;
+        if self.wheel_delta.abs() >= 1. {
+            let right = self.wheel_delta < 0.;
+            self.wheel_delta = self.wheel_delta.fract();
+            if self.filmstrip.is_some() {
+                self.browse(right != self.rtl);
+            } else {
+                self.step(ui.ctx(), right != self.rtl, false);
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+fn once(ctx: &Context, key: Key, modifiers: Modifiers) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, Event::Key {
+        key: k, pressed: true, repeat: false, modifiers: m, ..
+    } if *k == key && m.matches_exact(modifiers))
+        })
+    })
+}
+
+fn rect([l, t, r, b]: detect::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32))
+}
+
+fn thumbnail(
+    ui: &mut Ui,
+    height: f32,
+    index: usize,
+    selected: bool,
+    texture: Option<&TextureHandle>,
+    crop: Rect,
+) -> Response {
+    let (slot, response) = ui.allocate_exact_size(vec2(144., height), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(slot, 6, INK);
+    if let Some(tex) = texture {
+        let size = tex.size_vec2();
+        let crop = if crop == Rect::ZERO {
+            Rect::from_min_size(Pos2::ZERO, size)
+        } else {
+            crop
+        };
+        let uv = Rect::from_min_max(
+            (crop.min.to_vec2() / size).to_pos2(),
+            (crop.max.to_vec2() / size).to_pos2(),
+        );
+        let scale = (slot.shrink(5.).size() / crop.size()).min_elem();
+        painter.image(
+            tex.id(),
+            Rect::from_center_size(slot.center(), crop.size() * scale),
+            uv,
+            Color32::WHITE,
+        );
+    }
+    if response.hovered() || selected {
+        painter.rect_stroke(
+            slot,
+            6,
+            (2., if selected { GOLD } else { MUTED }),
+            StrokeKind::Inside,
+        );
+    }
+    let label = (index + 1).to_string();
+    let tag = Rect::from_min_size(
+        slot.min + vec2(6., 6.),
+        vec2((12. + label.len() as f32 * 8.).max(24.), 21.),
+    );
+    painter.rect_filled(tag, 4, if selected { GOLD } else { BAR });
+    painter.text(
+        tag.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(13.),
+        if selected { INK } else { Color32::WHITE },
+    );
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn mode(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let mut button =
+        Button::new(RichText::new(label).color(if active { INK } else { Color32::WHITE }))
+            .corner_radius(7);
+    if active {
+        button = button.fill(GOLD)
+    }
+    ui.add(button).clicked()
+}
+
+impl Reader {
+    fn header(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal_centered(|ui| {
+            let compact = ui.available_width() < 900. && self.book.is_some();
+            if compact {
+                ui.spacing_mut().button_padding.x = 8.;
+            }
+            let (icon, _) = ui.allocate_exact_size(vec2(28., 24.), Sense::hover());
+            for (x, y, w, h) in [(5., 1., 10., 22.), (18., 1., 10., 10.), (15., 14., 10., 9.)] {
+                let pts = [
+                    (x, y),
+                    (x + w, y),
+                    (x + w - h * 0.22, y + h),
+                    (x - h * 0.22, y + h),
+                ];
+                ui.painter().add(Shape::convex_polygon(
+                    pts.map(|(x, y)| icon.min + vec2(x, y)).to_vec(),
+                    GOLD,
+                    Stroke::NONE,
+                ));
+            }
+            if !compact {
+                ui.label(RichText::new("Panelight").size(21.).strong());
+            }
+            ui.label(
+                RichText::new(if self.ai { "AI" } else { "LITE" })
+                    .color(GOLD)
+                    .size(12.)
+                    .strong(),
+            );
+            ui.add_space(8.);
+            if self.book.is_some()
+                && ui
+                    .button("Home")
+                    .on_hover_text("Recently opened · Ctrl+H")
+                    .clicked()
+            {
+                self.go_home();
+            }
+            if ui.button("Open file").on_hover_text("Ctrl+O").clicked() {
+                self.pick(&ctx, false)
+            }
+            if ui.button("Folder").on_hover_text("Ctrl+Shift+O").clicked() {
+                self.pick(&ctx, true)
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let low_memory = self.settings.low_memory;
+                if let Err(e) = self.settings.ui(ui) {
+                    self.error = Some(format!("Could not save settings. {e}"));
+                }
+                if low_memory != self.settings.low_memory {
+                    self.reload_pages();
+                }
+                if self.book.is_none() {
+                    return;
+                }
+                if ui
+                    .button(if self.rtl {
+                        "Right to left"
+                    } else {
+                        "Left to right"
+                    })
+                    .on_hover_text("Switch reading order")
+                    .clicked()
+                {
+                    self.rtl = !self.rtl;
+                    detect::order(&mut self.current.panels, self.rtl);
+                    self.panel = 0;
+                    self.fit();
+                }
+                ui.add_space(4.);
+                if mode(ui, "Guided", self.guided) {
+                    self.select(self.panel);
+                }
+                if mode(ui, "Full page", !self.guided) {
+                    self.guided = false;
+                    self.fit();
+                }
+                if ui
+                    .button("Focus")
+                    .on_hover_text("Hide controls · F\nEsc or right-click to return")
+                    .clicked()
+                {
+                    self.toggle_focus();
+                }
+                ui.add_space(14.);
+                ui.add(Label::new(RichText::new(&self.title).color(MUTED)).truncate());
+            });
+        });
+    }
+
+    fn strip(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 10.;
+            if mode(ui, "Panels", !self.pages_tab) {
+                self.pages_tab = false;
+                self.reveal_panel = true;
+            }
+            if mode(ui, "Pages", self.pages_tab) {
+                self.pages_tab = true;
+                self.reveal_page = true;
+            }
+        })
+        .response
+        .on_hover_text("Switch sidebar · P");
+        self.bookmark_controls(ui);
+        ui.add_space(6.);
+        if self.pages_tab {
+            let Some(book) = &mut self.book else { return };
+            let height = 154.;
+            let mut area = ScrollArea::vertical().id_salt("pages");
+            if std::mem::take(&mut self.reveal_page) {
+                let top = self.page as f32 * (height + ui.spacing().item_spacing.y);
+                area = area
+                    .vertical_scroll_offset((top - (ui.available_height() - height) * 0.5).max(0.));
+            }
+            let mut target = None;
+            area.show_rows(ui, height, book.len, |ui, rows| {
+                let cache = book.visible(rows.clone(), None);
+                for i in rows {
+                    let preview = cache.get(&i);
+                    let texture = preview.and_then(Option::as_ref);
+                    let response = thumbnail(ui, height, i, i == self.page, texture, Rect::ZERO);
+                    if response.clicked() {
+                        target = Some(i);
+                    }
+                    if matches!(preview, Some(None)) {
+                        ui.painter().text(
+                            response.rect.center(),
+                            Align2::CENTER_CENTER,
+                            "Unavailable",
+                            FontId::proportional(13.),
+                            MUTED,
+                        );
+                    }
+                }
+            });
+            if let Some(page) = target
+                && page != self.page
+            {
+                self.load(ui.ctx(), page, false);
+                self.reveal_page = false;
+            }
+            return;
+        }
+        let Some(texture) = &self.current.texture else {
+            return;
+        };
+        let mut target = None;
+        ScrollArea::vertical().id_salt("panels").show(ui, |ui| {
+            for (i, &panel) in self.current.panels.iter().enumerate() {
+                let selected = self.guided && i == self.panel;
+                let response = thumbnail(ui, 94., i, selected, Some(texture), rect(panel));
+                if response.clicked() {
+                    target = Some(i)
+                }
+                if selected && std::mem::take(&mut self.reveal_panel) {
+                    response.scroll_to_me(None);
+                }
+            }
+        });
+        if let Some(i) = target {
+            self.select(i);
+        }
+    }
+
+    fn page_counter(&mut self, ui: &mut Ui, current: usize, count: usize) {
+        let Some(text) = &mut self.jump else {
+            if ui
+                .add_enabled(count > 0, Button::new(format!("Page {current} / {count}")))
+                .on_hover_text("Jump to page · Ctrl+G")
+                .clicked()
+            {
+                self.begin_jump(ui.ctx());
+            }
+            return;
+        };
+        let field = ui.add(
+            TextEdit::singleline(text)
+                .id(Id::new("jump"))
+                .desired_width(58.)
+                .hint_text(format!("1–{count}"))
+                .char_limit(9),
+        );
+        let target = text
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=count).contains(n));
+        let go = ui.add_enabled(target.is_some(), Button::new("Go"));
+        if go.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+            if let Some(n) = target {
+                self.jump = None;
+                if n != current {
+                    self.load(ui.ctx(), n - 1, false);
+                }
+            } else {
+                field.request_focus();
+            }
+        } else if field.clicked_elsewhere() && !go.hovered() {
+            self.jump = None;
+        }
+    }
+
+    fn footer(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let count = self.book.as_ref().map_or(0, |book| book.len);
+        let p = (self.page + 1).min(count);
+        ui.horizontal_centered(|ui| {
+            if ui
+                .add_enabled(p > 1, Button::new("<"))
+                .on_hover_text("Previous page · PgUp")
+                .clicked()
+            {
+                self.step(&ctx, false, true)
+            }
+            self.page_counter(ui, p, count);
+            if ui
+                .add_enabled(p < count, Button::new(">"))
+                .on_hover_text("Next page · PgDn")
+                .clicked()
+            {
+                self.step(&ctx, true, true)
+            }
+            if mode(ui, "Preview", self.filmstrip.is_some()) {
+                self.toggle_strip();
+            }
+            let n = self.current.panels.len();
+            let current = (self.panel.saturating_add(1)).min(n);
+            ui.add_space((ui.max_rect().center().x - ui.cursor().min.x - 103.).max(0.));
+            if self.guided && n > 0 {
+                if ui
+                    .add_enabled(current > 1 || p > 1, Button::new("Prev"))
+                    .on_hover_text(if self.rtl {
+                        "Right arrow"
+                    } else {
+                        "Left arrow"
+                    })
+                    .clicked()
+                {
+                    self.step(&ctx, false, false)
+                }
+                ui.label(
+                    RichText::new(format!("Panel {current} / {n}"))
+                        .color(GOLD)
+                        .strong(),
+                );
+                if ui
+                    .add_enabled(current < n || p < count, Button::new("Next"))
+                    .on_hover_text(if self.rtl {
+                        "Left arrow or tap Space · Hold Space to peek"
+                    } else {
+                        "Right arrow or tap Space · Hold Space to peek"
+                    })
+                    .clicked()
+                {
+                    self.step(&ctx, true, false)
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Fit").on_hover_text("Reset zoom · 0").clicked() {
+                    self.fit()
+                }
+                if ui.button("+").clicked() {
+                    self.zoom *= 1.25
+                }
+                ui.label(format!("{:.0}%", self.zoom * 100.));
+                if ui.button("−").clicked() {
+                    self.zoom /= 1.25
+                }
+            });
+        });
+    }
+
+    fn canvas(&mut self, ui: &mut Ui) {
+        if self.focus_mode
+            && !self.bookmarks_open
+            && ui.rect_contains_pointer(ui.max_rect())
+            && ui.input(|i| i.pointer.secondary_clicked())
+        {
+            self.toggle_focus();
+        }
+        ui.visuals_mut().override_text_color =
+            Some(if self.settings.background.intensity() > 0.46 {
+                INK
+            } else {
+                Color32::WHITE
+            });
+        self.wheel(ui);
+        let Some(tex) = &self.current.texture else {
+            ui.centered_and_justified(|ui| {
+                ui.label(if self.book.is_some() && !self.current.ready() {
+                    "Loading page…"
+                } else {
+                    "Open a comic or drop a file here."
+                })
+            });
+            return;
+        };
+        let (id, size) = (tex.id(), tex.size_vec2());
+        let page = egui::Rect::from_min_size(Pos2::ZERO, size);
+        if self
+            .peek_at
+            .is_some_and(|deadline| ui.input(|i| i.time) >= deadline)
+        {
+            // Draw the current texture at page scale without changing the reading transform.
+            let view = ui.available_rect_before_wrap();
+            let scale = (view.shrink(24.).size() / size).min_elem();
+            let dest = Rect::from_center_size(view.center(), size * scale);
+            ui.painter().image(
+                id,
+                dest,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            if self.guided
+                && let Some(&panel) = self.current.panels.get(self.panel)
+            {
+                let outline = emath::RectTransform::from_to(page, dest).transform_rect(rect(panel));
+                ui.painter()
+                    .rect_stroke(outline, 2, (5., INK), StrokeKind::Outside);
+                ui.painter()
+                    .rect_stroke(outline, 2, (3., GOLD), StrokeKind::Outside);
+            }
+            return;
+        }
+        let focus = if self.guided {
+            let Some(&panel) = self.current.panels.get(self.panel) else {
+                // Avoid flashing a full page before switching to the selected panel.
+                ui.centered_and_justified(|ui| ui.label("Finding panels…"));
+                return;
+            };
+            rect(panel)
+        } else {
+            page
+        };
+        let (view, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        if response.hovered() {
+            self.zoom *= ui.input(|i| i.zoom_delta());
+        }
+        self.zoom = self.zoom.clamp(1., 8.);
+        let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
+        let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
+        self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
+        let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
+        let uv = egui::Rect::from_min_max(
+            (focus.min.to_vec2() / size).to_pos2(),
+            (focus.max.to_vec2() / size).to_pos2(),
+        );
+        ui.painter().image(id, dest, uv, Color32::WHITE);
+        if response.double_clicked() {
+            if self.guided {
+                self.guided = false;
+                self.fit();
+            } else if let Some(point) = response.interact_pointer_pos() {
+                let at = focus.min + (point - dest.min) / scale;
+                if let Some(i) = self
+                    .current
+                    .panels
+                    .iter()
+                    .position(|b| rect(*b).contains(at))
+                {
+                    self.select(i)
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for Reader {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.receive();
+        self.keys(ui.ctx());
+        self.poll_open(ui.ctx());
+        let bar = Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(18, 0));
+        if !self.focus_mode {
+            Panel::top("header")
+                .exact_size(62.)
+                .frame(bar)
+                .show(ui, |ui| self.header(ui));
+        }
+        if let Some(e) = self.error.clone() {
+            Panel::top("error").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Dismiss").clicked() {
+                        self.error = None
+                    }
+                    ui.colored_label(GOLD, e);
+                });
+            });
+        }
+        self.opening_status(ui.ctx());
+        if self.book.is_none() {
+            if self.opening.target.is_some() && self.home.is_none() {
+                CentralPanel::default()
+                    .frame(Frame::NONE.fill(INK))
+                    .show(ui, |_| {});
+            } else {
+                self.show_home(ui);
+            }
+            return;
+        }
+        if !self.focus_mode {
+            Panel::bottom("footer")
+                .exact_size(62.)
+                .frame(bar)
+                .show(ui, |ui| self.footer(ui));
+        }
+        if self.filmstrip.is_some() {
+            self.show_filmstrip(ui);
+        }
+        if !self.focus_mode {
+            Panel::left("panels")
+                .exact_size(176.)
+                .frame(
+                    Frame::NONE
+                        .fill(Color32::from_rgb(24, 27, 35))
+                        .inner_margin(16),
+                )
+                .show(ui, |ui| self.strip(ui));
+        }
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(self.settings.background))
+            .show(ui, |ui| self.canvas(ui));
+        if self.bookmarks_open {
+            self.bookmark_list(ui.ctx());
+        }
+        if self.focus_mode
+            && let Some((message, until)) = self.notice
+        {
+            let remaining = until - ui.input(|i| i.time);
+            if remaining > 0. {
+                let bounds = Rect::from_center_size(
+                    ui.ctx().content_rect().center_bottom() - vec2(0., 42.),
+                    vec2(188., 36.),
+                );
+                let painter = ui
+                    .ctx()
+                    .layer_painter(LayerId::new(Order::Foreground, Id::new("notice")));
+                painter.rect_filled(bounds, 8, INK);
+                painter.text(
+                    bounds.center(),
+                    Align2::CENTER_CENTER,
+                    message,
+                    FontId::proportional(15.),
+                    GOLD,
+                );
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(remaining));
+            } else {
+                self.notice = None;
+            }
+        }
+        self.remember();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(ctx: &Context) -> Reader {
+        let mut reader = Reader::new();
+        let book = Book::open(std::path::Path::new("tests/fixtures/pages.cbr")).unwrap();
+        reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
+        reader.load(ctx, 0, false);
+        reader
+    }
+
+    #[test]
+    fn space_tap_advances_but_hold_repeat_and_blur_do_not() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.current.panels = vec![[0, 0, 20, 20], [20, 0, 40, 20], [40, 0, 60, 20]];
+        let mut frame = |time, pressed: Option<bool>, focused, expected| {
+            let mut input = RawInput {
+                time: Some(time),
+                focused,
+                ..Default::default()
+            };
+            if let Some(pressed) = pressed {
+                input.events.push(Event::Key {
+                    key: Key::Space,
+                    physical_key: Some(Key::Space),
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            assert_eq!(reader.panel, expected);
+            reader.peek_at
+        };
+        frame(0., Some(true), true, 0);
+        frame(0.10, Some(false), true, 1);
+        let deadline = frame(0.2, Some(true), true, 1);
+        assert_eq!(frame(0.7, Some(true), true, 1), deadline);
+        assert_eq!(frame(0.75, Some(false), true, 1), None);
+        frame(1., Some(true), true, 1);
+        assert_eq!(frame(1.05, None, false, 1), None);
+        frame(1.1, Some(false), true, 1);
+    }
+
+    #[test]
+    fn bookmark_restores_direction_and_clamps_ready_or_pending_panels() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        let panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
+        reader.ahead.panels = panels.clone();
+        let mark = Position {
+            page: 1,
+            panel: 4,
+            rtl: true,
+            guided: true,
+        };
+        reader.visit_bookmark(&ctx, mark);
+        assert_eq!((reader.page, reader.panel), (1, 1));
+        assert_eq!(reader.current.panels[0], panels[1]);
+        reader.visit_bookmark(&ctx, Position { page: 0, ..mark });
+        assert_eq!(reader.panel, 4);
+        reader.display(Page {
+            panels,
+            ..Default::default()
+        });
+        assert_eq!(reader.panel, 1);
+        reader.visit_bookmark(
+            &ctx,
+            Position {
+                page: 0,
+                guided: false,
+                rtl: false,
+                panel: 0,
+            },
+        );
+        assert!(!reader.guided && !reader.rtl);
+        assert_eq!(reader.current.panels[0], [0, 0, 20, 20]);
+    }
+
+    #[test]
+    fn home_leaves_the_reader_and_ignores_late_pages() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.toggle_strip();
+        reader.go_home();
+        reader.receive();
+        assert!(reader.book.is_none());
+        assert!(reader.filmstrip.is_none());
+        assert!(reader.current.texture.is_none() && reader.ahead.texture.is_none());
+    }
+
+    #[test]
+    fn preview_edge_scroll_waits_then_stops_on_exit_or_at_the_end() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.toggle_strip();
+        for (time, x, expected) in [
+            (0.0, None, 0),
+            (0.1, Some(990.), 0),
+            (0.25, Some(500.), 0),
+            (0.6, None, 0),
+            (0.7, Some(990.), 0),
+            (1.1, None, 1),
+            (1.2, Some(10.), 1),
+            (1.6, None, 0),
+        ] {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 600.))),
+                time: Some(time),
+                focused: true,
+                ..Default::default()
+            };
+            if let Some(x) = x {
+                input.events.push(Event::PointerMoved(pos2(x, 490.)));
+            }
+            let _ = ctx.run_ui(input, |ui| reader.show_filmstrip(ui));
+            assert_eq!(reader.filmstrip, Some(expected), "at {time}");
+            assert_eq!(reader.page, 0);
+        }
+        assert!(reader.edge_scroll.is_none());
+    }
+
+    #[test]
+    fn preview_is_separate_from_the_reading_position() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.rtl = true;
+        reader.panel = 2;
+        reader.toggle_strip();
+        for (key, expected) in [
+            (Key::ArrowRight, 0),
+            (Key::ArrowLeft, 1),
+            (Key::PageUp, 0),
+            (Key::PageDown, 1),
+        ] {
+            let mut input = RawInput::default();
+            input.events.push(Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            assert_eq!(reader.filmstrip, Some(expected));
+        }
+        reader.toggle_strip();
+        assert_eq!((reader.page, reader.panel), (0, 2));
+        reader.toggle_strip();
+        reader.commit_preview(&ctx, 0);
+        assert_eq!(reader.panel, 2);
+        reader.toggle_strip();
+        reader.commit_preview(&ctx, 1);
+        assert_eq!((reader.page, reader.panel), (1, 0));
+        assert_eq!(reader.filmstrip, None);
+    }
+
+    #[test]
+    fn prepared_page_is_promoted_without_another_request() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !reader.ahead.ready() {
+            reader.receive();
+            assert!(std::time::Instant::now() < deadline, "lookahead timed out");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(reader.page, 0);
+        let id = reader.ahead.texture.as_ref().unwrap().id();
+        let panels = reader.ahead.panels.clone();
+        assert!(!panels.is_empty());
+        reader.step(&ctx, true, false);
+        assert_eq!(reader.page, 1);
+        assert_eq!(reader.current.texture.as_ref().unwrap().id(), id);
+        assert_eq!(reader.current.panels, panels);
+        assert!(!reader.book.as_ref().unwrap().loading);
+        assert!(reader.ahead.texture.is_none());
+    }
+
+    #[test]
+    fn wheel_moves_one_panel_and_respects_zoom_and_direction() {
+        let ctx = Context::default();
+        let mut reader = Reader::new();
+        reader.current.panels = vec![[0, 0, 40, 40], [40, 0, 80, 40], [80, 0, 120, 40]];
+        let _ = ctx.run_ui(RawInput::default(), |_| {});
+        for (rtl, lines, modifiers, expected) in [
+            (false, -1., Modifiers::NONE, 1),
+            (false, 1., Modifiers::CTRL, 1),
+            (false, 1., Modifiers::NONE, 0),
+            (true, 1., Modifiers::NONE, 1),
+            (true, -1., Modifiers::NONE, 0),
+        ] {
+            reader.rtl = rtl;
+            let mut input = RawInput::default();
+            input.events.push(Event::PointerMoved(pos2(100., 100.)));
+            input.events.push(Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0., lines),
+                phase: TouchPhase::Move,
+                modifiers,
+            });
+            let _ = ctx.run_ui(input, |ui| reader.wheel(ui));
+            assert_eq!(reader.panel, expected);
+        }
+    }
+
+    #[test]
+    fn arrow_keys_follow_reading_direction() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.current.panels = vec![[0, 0, 50, 50], [55, 0, 100, 50]];
+        for (rtl, key, expected) in [
+            (false, Key::ArrowRight, 1),
+            (false, Key::ArrowLeft, 0),
+            (true, Key::ArrowLeft, 1),
+            (true, Key::ArrowRight, 0),
+        ] {
+            reader.rtl = rtl;
+            let mut input = RawInput::default();
+            input.events.push(Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            assert_eq!(reader.panel, expected);
+        }
+    }
+
+    #[test]
+    fn panel_boundaries() {
+        let ctx = Context::default();
+        let mut reader = Reader::new();
+        reader.panel = usize::MAX;
+        reader.display(Page {
+            panels: vec![[0, 0, 50, 50], [55, 0, 100, 50]],
+            ..Default::default()
+        });
+        assert!(reader.error.is_none());
+        assert_eq!(reader.panel, 1);
+        reader.step(&ctx, true, false);
+        assert_eq!(reader.panel, 1);
+        reader.step(&ctx, false, false);
+        assert_eq!(reader.panel, 0);
+    }
+}

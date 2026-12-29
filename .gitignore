@@ -1,0 +1,5 @@
+/target/
+/dist/
+/assets/model/*.onnx
+/assets/model/*.part
+/assets/model/panels.part.*

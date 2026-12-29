@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="620" viewBox="0 0 1120 620">
+  <defs>
+    <style>
+      text{font-family:'DejaVu Sans',sans-serif;font-size:16px;fill:#aeb9c8}
+      .title{font-size:32px;font-weight:bold;fill:#fff}
+      .head{font-weight:bold;fill:#f9f9fb;font-size:20px}
+      .tag{font-size:13px;letter-spacing:1.5px;font-weight:bold;fill:#ffcf56}
+      .box{fill:#242934;stroke:#3b4250;stroke-width:1.5}
+      .arrow{fill:none;stroke:#9aa7b8;stroke-width:2;marker-end:url(#end)}
+    </style>
+    <marker id="end" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#9aa7b8"/></marker>
+  </defs>
+  <rect width="1120" height="620" rx="20" fill="#15181f"/>
+  <path fill="#ffcf56" d="M42 38h16l-8 34H34zm21 0h17l-3 14H60zm-4 19h17l-4 15H55z"/>
+  <text x="96" y="66" class="title">Panelight</text>
+  <text x="1078" y="62" text-anchor="end" class="tag">LINUX  /  RUST  /  OFFLINE</text>
+  <path d="M36 99H1084" stroke="#38404e"/>
+  <text x="38" y="137" class="tag">PAGE LOADING AND DISPLAY</text>
+  <rect class="box" x="38" y="162" width="270" height="130" rx="12"/>
+  <text x="60" y="200" class="head">Open in background</text>
+  <text x="60" y="234">opening.rs · read the index</text>
+  <text x="60" y="259">Restore the saved position</text>
+  <path class="arrow" d="M308 227H392"/>
+  <rect class="box" x="394" y="162" width="300" height="130" rx="12"/>
+  <text x="416" y="200" class="head">Decode each page</text>
+  <text x="416" y="234">book.rs · previews.rs</text>
+  <text x="416" y="259">Low memory caps at 2,048 px</text>
+  <path class="arrow" d="M694 227H778"/>
+  <rect x="780" y="162" width="302" height="130" rx="12" fill="#302b20" stroke="#ffcf56" stroke-width="1.5"/>
+  <text x="802" y="200" class="head">Display current page</text>
+  <text x="802" y="234">main.rs · egui / eframe</text>
+  <text x="802" y="259">Keep the next texture ready</text>
+  <path d="M36 347H1084" stroke="#48505b" stroke-dasharray="5 7"/>
+  <text x="38" y="387" class="tag" style="fill:#74d9c0">PANEL DETECTION</text>
+  <path class="arrow" d="M544 292V373H301V418"/>
+  <text x="559" y="320">RGB + page ID</text>
+  <rect x="38" y="420" width="430" height="124" rx="12" fill="#1c302f" stroke="#74d9c0" stroke-width="1.5"/>
+  <text class="head" x="60" y="457">Find panels · detect.rs</text>
+  <text x="60" y="491">Lite · gaps between rows and columns</text>
+  <text x="60" y="516">AI · RF-DETR with gap detection fallback</text>
+  <path class="arrow" d="M468 482H575"/>
+  <rect class="box" x="577" y="420" width="505" height="124" rx="12"/>
+  <text class="head" x="599" y="457">Sort rectangles in reading order</text>
+  <text x="599" y="491">Group rows, then columns and stacked panels</text>
+  <text x="599" y="516">The reader can reverse the column order</text>
+  <path class="arrow" d="M930 420V294"/>
+  <text x="912" y="387" text-anchor="end">Current and next panels</text>
+  <text x="38" y="589">A separate preview thread loads visible page thumbnails on demand without running panel detection.</text>
+</svg>

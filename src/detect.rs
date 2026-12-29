@@ -1,0 +1,301 @@
+//! Panel detection on the local CPU. Rectangles are [left, top, right, bottom)
+//! in original page pixels.
+#[cfg(feature = "ai")]
+use image::imageops;
+use image::{GrayImage, Pixel, RgbImage};
+#[cfg(feature = "ai")]
+use ort::{session::Session, value::Tensor};
+#[cfg(feature = "ai")]
+use std::{error::Error, path::Path, sync::Mutex};
+
+pub type Rect = [u32; 4];
+
+pub fn detect(image: &RgbImage, _use_model: bool, _low_memory: bool) -> Result<Vec<Rect>, String> {
+    #[cfg(feature = "ai")]
+    if _use_model {
+        let model = crate::asset("model/panels.onnx");
+        if model.is_file() {
+            let mut boxes = infer(image, &model, _low_memory)
+                .map_err(|e| format!("Panel detection failed: {e}"))?;
+            if boxes.len() >= 2 {
+                order(&mut boxes, false);
+                return Ok(boxes);
+            }
+        }
+    }
+    let mut boxes = gutters(image);
+    if boxes.len() < 2 {
+        return Ok(vec![[0, 0, image.width(), image.height()]]);
+    }
+    order(&mut boxes, false);
+    Ok(boxes)
+}
+
+#[cfg(feature = "ai")]
+fn infer(image: &RgbImage, model: &Path, low_memory: bool) -> Result<Vec<Rect>, Box<dyn Error>> {
+    static SESSION: Mutex<Option<(bool, Session)>> = Mutex::new(None);
+    let mut cache = SESSION.lock().map_err(|_| "Model unavailable")?;
+    // Drop the previous runtime before allocating a different memory profile.
+    if cache.as_ref().is_some_and(|(low, _)| *low != low_memory) {
+        *cache = None;
+    }
+    if cache.is_none() {
+        let mut builder = Session::builder()?.with_intra_threads(
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(2)),
+        )?;
+        if low_memory {
+            builder = builder
+                .with_execution_providers([ort::ep::CPU::default()
+                    .with_arena_allocator(false)
+                    .build()])?
+                .with_memory_pattern(false)?
+                .with_prepacking(false)?;
+        }
+        *cache = Some((low_memory, builder.commit_from_file(model)?));
+    }
+    let (_, session) = cache.as_mut().unwrap();
+
+    // forkger/manga-panel-rfdetr expects stretched RGB in ImageNet-normalized CHW order.
+    let rgb = imageops::resize(image, 576, 576, imageops::Triangle);
+    let mut data = Vec::with_capacity(3 * 576 * 576);
+    for (channel, (mean, std)) in [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
+        .into_iter()
+        .enumerate()
+    {
+        data.extend(
+            rgb.pixels()
+                .map(|p| (p[channel] as f32 / 255.0 - mean) / std),
+        );
+    }
+    let input = Tensor::from_array(([1, 3, 576, 576], data))?;
+    let outputs = session.run(ort::inputs![input])?;
+    let (_, dets) = outputs
+        .get("dets")
+        .ok_or("Missing boxes")?
+        .try_extract_tensor::<f32>()?;
+    let (_, labels) = outputs
+        .get("labels")
+        .ok_or("Missing labels")?
+        .try_extract_tensor::<f32>()?;
+    let x = |v: f32| (v.clamp(0.0, 1.0) * image.width() as f32).round() as u32;
+    let y = |v: f32| (v.clamp(0.0, 1.0) * image.height() as f32).round() as u32;
+    let mut panels = Vec::new();
+    for (&[cx, cy, w, h], scores) in dets.as_chunks::<4>().0.iter().zip(labels.chunks_exact(5)) {
+        // Class 1 is panel. Compare the logit directly to 40% confidence.
+        if scores[1] < (0.4_f32 / 0.6).ln() || w < 0.03 || h < 0.03 {
+            continue;
+        }
+        let (l, t, r, b) = (
+            x(cx - w / 2.),
+            y(cy - h / 2.),
+            x(cx + w / 2.),
+            y(cy + h / 2.),
+        );
+        if l < r && t < b {
+            panels.push([l, t, r, b]);
+        }
+    }
+    Ok(panels)
+}
+
+/// Prefer row breaks, then columns, keeping vertically stacked panels together.
+pub fn order(boxes: &mut [Rect], rtl: bool) {
+    if boxes.len() < 2 {
+        return;
+    }
+    for axis in [1, 0] {
+        // A slight inset absorbs skew and overlapping frame edges.
+        let inset = |r: &Rect| (r[axis + 2] - r[axis]) / 12;
+        boxes.sort_by_key(|r| r[axis] + inset(r));
+        let mut end = 0;
+        for (i, rect) in boxes.iter().enumerate() {
+            if i > 0 && rect[axis] + inset(rect) >= end {
+                let (first, rest) = boxes.split_at_mut(i);
+                order(first, rtl);
+                order(rest, rtl);
+                if axis == 0 && rtl {
+                    boxes.rotate_left(i);
+                }
+                return;
+            }
+            end = end.max(rect[axis + 2] - inset(rect));
+        }
+    }
+    boxes.sort_by_key(|r| (r[1], if rtl { u32::MAX - r[2] } else { r[0] }));
+}
+
+fn gutters(image: &RgbImage) -> Vec<Rect> {
+    let (w, h) = image.dimensions();
+    let scale = (1024. / w.max(h) as f32).min(1.);
+    let size = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+    let (tw, th) = (size(w), size(h));
+    // Sample luminance directly so Lite needs just one small grayscale buffer.
+    let gray = GrayImage::from_fn(tw, th, |x, y| {
+        image
+            .get_pixel((x * w + w / 2) / tw, (y * h + h / 2) / th)
+            .to_luma()
+    });
+    let mut boxes = vec![];
+    for dark in [false, true] {
+        boxes.clear();
+        cut(&gray, dark, [0, 0, tw, th], &mut boxes);
+        if boxes.len() > 1 {
+            break;
+        }
+    }
+    for rect in &mut boxes {
+        for (i, v) in rect.iter_mut().enumerate() {
+            let (full, small) = if i % 2 == 0 { (w, tw) } else { (h, th) };
+            *v = (*v as f32 * full as f32 / small as f32).round() as u32;
+        }
+    }
+    boxes
+}
+
+fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
+    for axis in [1, 0] {
+        let min = ([image.width(), image.height()][axis] / 20).max(3);
+        let gap = (image.width().min(image.height()) / 320).max(1);
+        let mut spans: Vec<(u32, u32)> = Vec::new();
+        for i in rect[axis]..rect[axis + 2] {
+            let mut ink = (rect[1 - axis]..rect[3 - axis]).filter(|&j| {
+                let (x, y) = if axis == 0 { (i, j) } else { (j, i) };
+                let gray = image.get_pixel(x, y)[0];
+                if dark { gray > 24 } else { gray < 231 }
+            });
+            if ink.nth(1).is_none() {
+                continue;
+            }
+            match spans.last_mut() {
+                Some((_, end)) if i < *end + gap => *end = i + 1,
+                _ => spans.push((i, i + 1)),
+            }
+        }
+        spans.retain(|(a, b)| b - a >= min);
+        if let &[(a, b)] = spans.as_slice() {
+            rect[axis] = a;
+            rect[axis + 2] = b;
+        } else {
+            for (a, b) in spans {
+                rect[axis] = a;
+                rect[axis + 2] = b;
+                cut(image, dark, rect, boxes);
+            }
+            return;
+        }
+    }
+    if (rect[2] - rect[0]) * (rect[3] - rect[1]) >= image.width() * image.height() / 100 {
+        boxes.push(rect);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    #[test]
+    fn order_stacks() {
+        let left = [5, 10, 90, 60];
+        let top = [100, 5, 200, 30];
+        let lower = [95, 28, 196, 65];
+        let bottom = [8, 63, 196, 128];
+        let mut boxes = [bottom, lower, top, left];
+        order(&mut boxes, false);
+        assert_eq!(boxes, [left, top, lower, bottom]);
+        order(&mut boxes, true);
+        assert_eq!(boxes, [top, lower, left, bottom]);
+    }
+
+    #[test]
+    fn white_and_black_gutters() {
+        let expected = [
+            [10, 10, 590, 300],
+            [10, 320, 200, 790],
+            [220, 320, 590, 790],
+        ];
+        for bg in [255, 0] {
+            let mut img = RgbImage::from_pixel(600, 800, Rgb([bg; 3]));
+            assert_eq!(detect(&img, false, false).unwrap(), [[0, 0, 600, 800]]);
+            for [x, y, r, b] in expected {
+                for i in x..r {
+                    for j in y..b {
+                        img.put_pixel(i, j, Rgb([255 - bg; 3]));
+                    }
+                }
+            }
+            assert_eq!(detect(&img, false, true).unwrap(), expected);
+        }
+    }
+
+    fn sample() -> RgbImage {
+        image::open(crate::asset("sample/Last Train to Orbit.png"))
+            .unwrap()
+            .to_rgb8()
+    }
+
+    #[test]
+    fn sample_page() {
+        let image = sample();
+        let expected = gutters(&image);
+        assert_eq!(expected.len(), 5);
+        #[cfg(feature = "ai")]
+        if crate::asset("model/panels.onnx").is_file() {
+            let model = crate::asset("model/panels.onnx");
+            let mut panels = infer(&image, &model, false).unwrap();
+            assert_eq!(infer(&image, &model, true).unwrap(), panels);
+            order(&mut panels, false);
+            assert_eq!(panels.len(), 5);
+            for (actual, target) in panels.iter().flatten().zip(expected.iter().flatten()) {
+                assert!(actual.abs_diff(*target) < 30);
+            }
+        }
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn bubble_crossing_middle_gutter() {
+        if !crate::asset("model/panels.onnx").is_file() {
+            eprintln!("Comparison skipped, missing RF-DETR model");
+            return;
+        }
+        let mut image = sample();
+        // Black-outlined white bubble joining the two middle panels.
+        for dy in -55i32..=55 {
+            for dx in -55i32..=55 {
+                let radius_sq = dx * dx + dy * dy;
+                if radius_sq <= 55 * 55 {
+                    let color = if radius_sq < 50 * 50 { 255 } else { 0 };
+                    image.put_pixel((596 + dx) as u32, (730 + dy) as u32, Rgb([color; 3]));
+                }
+            }
+        }
+        let conventional = detect(&image, false, false).unwrap().len();
+        let ai = infer(&image, &crate::asset("model/panels.onnx"), false)
+            .unwrap()
+            .len();
+        println!("Bubble across gutter: actual 5, gutter detector {conventional}, RF-DETR {ai}");
+        assert_eq!(conventional, 4);
+        assert_eq!(ai, 5);
+    }
+
+    #[test]
+    #[ignore = "run in release mode to measure detection"]
+    fn detection_timing() {
+        use std::time::Instant;
+        let image = sample();
+        let ai = cfg!(feature = "ai") && crate::asset("model/panels.onnx").is_file();
+        let start = Instant::now();
+        let panels = detect(&image, ai, false).unwrap();
+        let first = start.elapsed().as_secs_f64() * 1000.;
+        let start = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(detect(&image, ai, false).unwrap(), panels);
+        }
+        let mean = start.elapsed().as_secs_f64() * 1000. / 20.;
+        println!(
+            "AI {ai}, {} panels, first {first:.1} ms, mean of 20 warm runs {mean:.1} ms",
+            panels.len()
+        );
+    }
+}

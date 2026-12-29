@@ -1,0 +1,30 @@
+[package]
+name = "panelight"
+version = "0.3.0"
+license = "MIT"
+description = "A lightweight offline comic reader with automatic panel detection"
+repository = "https://github.com/Linn39403/Panelight"
+edition = "2024"
+rust-version = "1.95"
+
+[features]
+ai = ["dep:ort"]
+
+[dependencies]
+eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+natord = "1"
+rar-reader = "0.1"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["deflate"] }
+tar = { version = "0.4", default-features = false }
+ort = { version = "=2.0.0-rc.12", optional = true }
+rfd = "0.17"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 2
+strip = true
+
+[profile.dev]
+debug = 0
