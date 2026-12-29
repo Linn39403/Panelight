@@ -88,6 +88,21 @@ fn read_list(file: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn write_list(file: &Path, lines: impl Iterator<Item = String>) -> io::Result<()> {
+    let mut text = String::new();
+    for line in lines {
+        text.push_str(&line);
+        if text.len() > LIST_BYTES {
+            return Err(io::Error::other("Saved list exceeds 64 KiB"));
+        }
+    }
+    if text.is_empty() {
+        return fs::remove_file(file);
+    }
+    private_dir(file.parent().unwrap())?;
+    replace(file, text.as_bytes())
+}
+
 fn read_recent(file: &Path) -> io::Result<Vec<PathBuf>> {
     let bytes = read_list(file)?;
     // Unix filenames may contain newlines and arbitrary non-UTF-8 bytes, but never NUL.
@@ -232,17 +247,17 @@ impl Progress {
         Ok(())
     }
 
-    fn bookmark_file(&self) -> io::Result<PathBuf> {
+    fn list_file(&self, name: &str) -> io::Result<PathBuf> {
         let file = self.file()?;
         Ok(file
             .parent()
             .unwrap()
-            .with_file_name("bookmarks")
+            .with_file_name(name)
             .join(file.file_name().unwrap()))
     }
 
     pub fn bookmarks(&self) -> io::Result<Vec<Position>> {
-        let bytes = read_list(&self.bookmark_file()?)?;
+        let bytes = read_list(&self.list_file("bookmarks")?)?;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid bookmark data");
         std::str::from_utf8(&bytes)
             .map_err(|_| invalid())?
@@ -252,7 +267,7 @@ impl Progress {
     }
 
     pub fn set_bookmark(&self, position: Position, present: bool) -> io::Result<Vec<Position>> {
-        let file = self.bookmark_file()?;
+        let file = self.list_file("bookmarks")?;
         let dir = file.parent().unwrap();
         let _lock = lock_list(dir.parent().unwrap(), "bookmarks.lock")?;
         let mut items = self.bookmarks()?;
@@ -264,26 +279,72 @@ impl Progress {
         } else {
             items.retain(|p| !p.same_place(position));
         }
-        if items.is_empty() {
-            fs::remove_file(file)?;
-            return Ok(items);
-        }
-        let mut text = String::new();
-        for &item in &items {
-            text.push_str(&position_line(item));
-            if text.len() > LIST_BYTES {
-                return Err(io::Error::other("Bookmarks exceed 64 KiB"));
-            }
-        }
-        private_dir(dir)?;
-        replace(&file, text.as_bytes())?;
+        write_list(&file, items.iter().copied().map(position_line))?;
         Ok(items)
+    }
+
+    pub fn whole_pages(&self) -> io::Result<Vec<usize>> {
+        let bytes = read_list(&self.list_file("whole-pages")?)?;
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid whole-page data");
+        let mut pages = std::str::from_utf8(&bytes)
+            .map_err(|_| invalid())?
+            .lines()
+            .map(|line| line.parse().map_err(|_| invalid()))
+            .collect::<io::Result<Vec<usize>>>()?;
+        pages.sort_unstable();
+        pages.dedup();
+        Ok(pages)
+    }
+
+    pub fn set_whole_page(&self, page: usize, whole: bool) -> io::Result<Vec<usize>> {
+        let file = self.list_file("whole-pages")?;
+        let dir = file.parent().unwrap();
+        let _lock = lock_list(dir.parent().unwrap(), "whole-pages.lock")?;
+        let mut pages = self.whole_pages()?;
+        match pages.binary_search(&page) {
+            Err(i) if whole => pages.insert(i, page),
+            Ok(i) if !whole => {
+                pages.remove(i);
+            }
+            _ => return Ok(pages),
+        }
+        write_list(&file, pages.iter().map(|p| format!("{p}\n")))?;
+        Ok(pages)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_pages_are_per_comic_and_reversible_across_readers() {
+        let dir = env::temp_dir().join(format!("panelight-whole-{}", std::process::id()));
+        let reader = |key| Progress {
+            file: Some(dir.join("positions").join(key)),
+            last: None,
+        };
+        let book = reader("first");
+        let other = reader("first");
+        assert!(book.whole_pages().unwrap().is_empty());
+        assert_eq!(book.set_whole_page(718, true).unwrap(), [718]);
+        assert_eq!(other.set_whole_page(0, true).unwrap(), [0, 718]);
+        assert_eq!(book.set_whole_page(718, true).unwrap(), [0, 718]);
+        assert_eq!(reader("first").whole_pages().unwrap(), [0, 718]);
+        assert!(reader("second").whole_pages().unwrap().is_empty());
+        assert!(book.bookmarks().unwrap().is_empty());
+        assert_eq!(book.set_whole_page(718, false).unwrap(), [0]);
+        assert_eq!(other.set_whole_page(718, false).unwrap(), [0]);
+        assert!(other.set_whole_page(0, false).unwrap().is_empty());
+        let file = dir.join("whole-pages/first");
+        assert!(!file.exists());
+        for bad in [b"0\nbroken\n".to_vec(), vec![0; LIST_BYTES + 1]] {
+            fs::write(&file, &bad).unwrap();
+            assert!(book.set_whole_page(0, false).is_err());
+            assert_eq!(fs::read(&file).unwrap(), bad);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bookmarks_are_independent_of_resume_and_distinct_by_reading_mode() {
@@ -342,7 +403,7 @@ mod tests {
         };
         let b = Position { page: 2, ..a };
         let stale = book.set_bookmark(a, true).unwrap()[0];
-        let file = book.bookmark_file().unwrap();
+        let file = book.list_file("bookmarks").unwrap();
         // Another reader removed a and saved b. Preserve even its whitespace.
         let other = "2  0 false false\n";
         fs::write(&file, other).unwrap();

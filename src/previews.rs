@@ -18,6 +18,7 @@ pub struct Page {
     pub can_sharpen: bool,
     pub detail: Option<TextureHandle>,
     pub panels: Vec<detect::Rect>,
+    pub automatic: Option<Vec<detect::Rect>>,
     pub error: Option<String>,
 }
 

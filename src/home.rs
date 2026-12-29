@@ -234,6 +234,8 @@ impl Reader {
         self.remember();
         self.book = None;
         self.progress = None;
+        self.whole_pages = Vec::new();
+        self.before_jump = None;
         self.bookmarks.clear();
         self.bookmarks_open = false;
         self.focus_mode = false;

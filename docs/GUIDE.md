@@ -1,4 +1,4 @@
-# Panelight 0.3.1 guide
+# Panelight 0.3.2 guide
 
 A Linux-first offline comic reader written in Rust. The two editions share the same controls and original five-panel sample.
 
@@ -40,12 +40,14 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Browse a horizontal preview | Click Preview or press T. Hover near either end of the thumbnail row to scroll, faster toward the edge. Move back to the middle to stop. You can also use the wheel, arrow keys or slider. Click a thumbnail or press Enter to jump. Escape cancels. |
 | Show the page sidebar | Choose Pages or press P, then click a numbered thumbnail. Press P again to return to Panels. |
 | Jump to a page | Click the page counter or press Ctrl+G. Enter a page number and press Enter or click Go. Escape cancels. |
+| Return after a jump | Press Backspace or click Back to reading. Panelight restores one previous view, including zoom and pan, after a page jump, thumbnail selection or bookmark visit. Ordinary page turns leave it available. |
+| Fix a page split by mistake | Press W or click Keep page whole under Panels. Guided reading continues on the next page. Press W again on the corrected page to restore the detected panels. Both editions remember this choice for that comic. |
 | Switch guided and full-page views | G, or double-click a panel |
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
 | Change reading order | Click the direction at top right |
 | Set an exact zoom | Click the percentage between − and +. Enter a whole number from 25 to 800, such as `80` or `125%`. Press Enter to apply or Escape to cancel. |
-| Zoom, pan, reset zoom | Use Ctrl+wheel or − and + to zoom. Drag to pan. Page turns, panel changes and jumps keep your zoom and recenter the art. Press 0 or click Fit to return to 100%. |
+| Zoom, pan, reset zoom | Ctrl+wheel or pinch zooms toward the pointer, within the edges of the artwork. You can also use − and +. Drag to pan. Page turns, panel changes and jumps keep your zoom and recenter the art. Press 0 or click Fit to return to 100%. |
 | Circular magnifier | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |

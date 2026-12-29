@@ -1,6 +1,10 @@
 # Panelight development journal
 
-## Unreleased
+## 0.3.2
+
+- Press W to keep a misdetected page whole. Press it again to restore automatic panels. The choice is local to that page and shared by Lite and AI.
+- Zoom toward the pointer with Ctrl+wheel or a pinch.
+- Press Backspace to return to the view before the last jump, including the panel, reading direction, zoom and pan.
 
 - Click the zoom percentage to type an exact value in Guided or Full page view.
 - Zoom out to 25% of the fitted page or panel. Fit still returns to 100%.

@@ -80,6 +80,8 @@ struct Reader {
     progress: Option<Progress>,
     resume_failed: bool,
     bookmarks: Vec<Position>,
+    whole_pages: Vec<usize>,
+    before_jump: Option<(Position, f32, Vec2)>,
     bookmarks_open: bool,
     focus_mode: bool,
     peek_at: Option<f64>,
@@ -117,6 +119,8 @@ impl Reader {
             progress: None,
             resume_failed: false,
             bookmarks: Vec::new(),
+            whole_pages: Vec::new(),
+            before_jump: None,
             bookmarks_open: false,
             focus_mode: false,
             peek_at: None,
@@ -185,6 +189,25 @@ impl Reader {
         })
     }
 
+    fn save_view(&mut self) {
+        if let Some(position) = self.position() {
+            self.before_jump = Some((position, self.zoom, self.pan));
+        }
+    }
+
+    fn jump_to(&mut self, ctx: &Context, page: usize) {
+        self.save_view();
+        self.load(ctx, page, false);
+    }
+
+    fn return_to_view(&mut self, ctx: &Context) {
+        if let Some((position, zoom, pan)) = self.before_jump.take() {
+            self.restore_position(ctx, position);
+            self.zoom = zoom;
+            self.pan = pan;
+        }
+    }
+
     fn load(&mut self, ctx: &Context, page: usize, last: bool) {
         if self.book.as_ref().is_none_or(|book| page >= book.len) {
             return;
@@ -218,6 +241,18 @@ impl Reader {
 
     fn display(&mut self, mut page: Page) {
         if !page.panels.is_empty() {
+            if let Some(original) = page.automatic.take() {
+                page.panels = original;
+            }
+            if self.whole_pages.binary_search(&self.page).is_ok()
+                && let Some(texture) = &page.texture
+            {
+                let [w, h] = texture.size();
+                page.automatic = Some(std::mem::replace(
+                    &mut page.panels,
+                    vec![[0, 0, w as u32, h as u32]],
+                ));
+            }
             detect::order(&mut page.panels, self.rtl);
             self.panel = self.panel.min(page.panels.len() - 1);
         }
@@ -225,6 +260,33 @@ impl Reader {
             self.error = page.error.clone();
         }
         self.current = page;
+    }
+
+    fn toggle_whole_page(&mut self, ctx: &Context) {
+        let whole = self.current.automatic.is_none();
+        if whole && self.current.panels.len() < 2 {
+            return;
+        }
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        match progress.set_whole_page(self.page, whole) {
+            Ok(pages) => {
+                self.whole_pages = pages;
+                let page = std::mem::take(&mut self.current);
+                self.display(page);
+                self.select(0);
+                if self.focus_mode {
+                    let text = if whole {
+                        "Page kept whole"
+                    } else {
+                        "Panels restored"
+                    };
+                    self.notice = Some((text, ctx.input(|i| i.time) + 1.2));
+                }
+            }
+            Err(e) => self.error = Some(format!("Could not save this page layout. {e}")),
+        }
     }
 
     fn schedule(&mut self) {
@@ -439,7 +501,7 @@ impl Reader {
         }
         if once(ctx, Key::B, Modifiers::NONE) {
             self.peek_at = None;
-            if let Some(place) = self.position() {
+            if let Some(place) = self.bookmark_position() {
                 self.toggle_bookmark(ctx, place);
             }
             return;
@@ -447,6 +509,12 @@ impl Reader {
         self.space(ctx);
         if self.peek_at.is_some() {
             return;
+        }
+        if once(ctx, Key::W, Modifiers::NONE) {
+            self.toggle_whole_page(ctx);
+        }
+        if once(ctx, Key::Backspace, Modifiers::NONE) {
+            self.return_to_view(ctx);
         }
         if shortcut(Key::P) {
             self.focus_mode = false;
@@ -730,6 +798,14 @@ impl Reader {
         .response
         .on_hover_text("Switch sidebar · P");
         self.bookmark_controls(ui);
+        if self.before_jump.is_some()
+            && ui
+                .add_sized([144., 32.], Button::new("Back to reading"))
+                .on_hover_text("Return to the view before your last jump · Backspace")
+                .clicked()
+        {
+            self.return_to_view(ui.ctx());
+        }
         ui.add_space(6.);
         if self.pages_tab {
             let Some(book) = &mut self.book else { return };
@@ -764,10 +840,26 @@ impl Reader {
             if let Some(page) = target
                 && page != self.page
             {
-                self.load(ui.ctx(), page, false);
+                self.jump_to(ui.ctx(), page);
                 self.reveal_page = false;
             }
             return;
+        }
+        let whole = self.current.automatic.is_some();
+        if (whole || self.current.panels.len() > 1)
+            && ui
+                .add_sized(
+                    [144., 32.],
+                    Button::new(if whole {
+                        "Restore panels"
+                    } else {
+                        "Keep page whole"
+                    }),
+                )
+                .on_hover_text("Change Guided reading on this page only · W")
+                .clicked()
+        {
+            self.toggle_whole_page(ui.ctx());
         }
         let Some(texture) = &self.current.texture else {
             return;
@@ -818,7 +910,7 @@ impl Reader {
             if let Some(n) = target {
                 self.jump = None;
                 if n != current {
-                    self.load(ui.ctx(), n - 1, false);
+                    self.jump_to(ui.ctx(), n - 1);
                 }
             } else {
                 field.request_focus();
@@ -1021,13 +1113,20 @@ impl Reader {
         if response.middle_clicked() {
             self.toggle_lens();
         }
-        if response.hovered() {
-            self.zoom *= ui.input(|i| i.zoom_delta());
-        }
         self.zoom = self.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let pinch = ui
+            .input(|i| i.multi_touch())
+            .filter(|_| response.hovered() || response.dragged());
+        self.pan += pinch.map_or_else(|| response.drag_delta(), |t| t.translation_delta);
+        if let Some(at) = pinch.map(|t| t.center_pos).or_else(|| response.hover_pos()) {
+            let zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(MIN_ZOOM, MAX_ZOOM);
+            // Scale around the pointer using the actual change after zoom limits.
+            self.pan += (at - view.center() - self.pan) * (1. - zoom / self.zoom);
+            self.zoom = zoom;
+        }
         let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
         let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
-        self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
+        self.pan = self.pan.clamp(-max_pan, max_pan);
         let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
         let lens_at = response.hover_pos().filter(|p| {
             self.lens.enabled
@@ -1531,6 +1630,70 @@ mod tests {
     }
 
     #[test]
+    fn whole_page_survives_lookahead_and_leaves_other_pages_guided() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        let panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
+        reader.whole_pages.push(1);
+        reader.ahead = Page {
+            texture: Some(previews::texture(&ctx, &image::RgbImage::new(40, 20))),
+            panels: panels.clone(),
+            ..Default::default()
+        };
+        reader.step(&ctx, true, true);
+        assert_eq!(reader.current.panels, [[0, 0, 40, 20]]);
+        reader.step(&ctx, false, false);
+        reader.display(Page {
+            panels: panels.clone(),
+            ..Default::default()
+        });
+        assert!(reader.guided);
+        assert_eq!(reader.panel, 1);
+        reader.step(&ctx, true, false);
+        assert_eq!(reader.current.panels, [[0, 0, 40, 20]]);
+        reader.whole_pages.clear();
+        let current = std::mem::take(&mut reader.current);
+        reader.display(current);
+        assert_eq!(reader.current.panels, panels);
+    }
+
+    #[test]
+    fn return_restores_one_view_after_preview_or_bookmark() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        let page = || Page {
+            texture: Some(previews::texture(&ctx, &image::RgbImage::new(40, 20))),
+            panels: vec![[0, 0, 20, 20], [20, 0, 40, 20]],
+            ..Default::default()
+        };
+        reader.display(page());
+        reader.select(1);
+        reader.zoom = 2.;
+        reader.pan = vec2(5., -10.);
+        let start = reader.position().unwrap();
+        reader.commit_preview(&ctx, 1);
+        reader.fit();
+        reader.return_to_view(&ctx);
+        reader.display(page());
+        assert_eq!(reader.position(), Some(start));
+        assert_eq!((reader.zoom, reader.pan), (2., vec2(5., -10.)));
+        assert!(reader.before_jump.is_none());
+        reader.visit_bookmark(
+            &ctx,
+            Position {
+                panel: 0,
+                rtl: true,
+                guided: false,
+                ..start
+            },
+        );
+        reader.step(&ctx, true, true);
+        reader.return_to_view(&ctx);
+        reader.display(page());
+        assert_eq!(reader.position(), Some(start));
+    }
+
+    #[test]
     fn panel_boundaries() {
         let ctx = Context::default();
         let mut reader = Reader::new();
@@ -1545,5 +1708,44 @@ mod tests {
         assert_eq!(reader.panel, 1);
         reader.step(&ctx, false, false);
         assert_eq!(reader.panel, 0);
+    }
+
+    #[test]
+    fn pointer_zoom_preserves_the_target_and_respects_limits() {
+        let ctx = Context::default();
+        let mut reader = Reader::new();
+        reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 100)));
+        reader.current.panels = vec![[100, 0, 200, 100]];
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(600., 600.));
+        let offset = vec2(60., -40.);
+        let frame = |reader: &mut Reader, event| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events: vec![Event::PointerMoved(screen.center() + offset), event],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| reader.canvas(ui))
+                .drop_without_applying_deltas();
+        };
+        frame(&mut reader, Event::Zoom(1.));
+        for (factor, zoom) in [(2., 2.), (10., MAX_ZOOM), (0.5, 4.)] {
+            frame(&mut reader, Event::Zoom(factor));
+            assert_eq!(reader.zoom, zoom);
+            assert_eq!((offset - reader.pan) / zoom, offset);
+        }
+        frame(&mut reader, Event::Zoom(0.01));
+        assert_eq!((reader.zoom, reader.pan), (MIN_ZOOM, Vec2::ZERO));
+        reader.fit();
+        frame(
+            &mut reader,
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0., 1.),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::CTRL,
+            },
+        );
+        assert!(reader.zoom > 1.);
+        assert!(((offset - reader.pan) / reader.zoom - offset).length() < 0.001);
     }
 }

@@ -73,7 +73,7 @@ impl Reader {
         self.wheel_delta = 0.;
         self.filmstrip = None;
         if page != self.page {
-            self.load(ctx, page, false);
+            self.jump_to(ctx, page);
         }
     }
 

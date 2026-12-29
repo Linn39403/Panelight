@@ -13,6 +13,7 @@ A lightweight Rust comic reader that detects panels and guides you through them 
 - Open CBZ, CBR, CB7, CBT, PDF, images or folders.
 - Move with the arrow keys or mouse wheel in either reading direction. Hold **Space** to see the full page.
 - Press **T** for page previews, **F** for focus mode or **B** to bookmark.
+- Press **W** to keep a page whole or **Backspace** to return after a jump. Ctrl+wheel zooms toward the pointer.
 - Click a recent cover to resume at your last panel. The next page loads in the background.
 - Press **Z** for a circular magnifier that follows your pointer. Sharper detail loads on demand.
 
