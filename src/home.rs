@@ -244,6 +244,7 @@ impl Reader {
         self.current = Page::default();
         self.ahead = Page::default();
         self.jump = None;
+        self.zoom_edit = None;
         self.filmstrip = None;
         self.error = None;
         self.wheel_delta = 0.;

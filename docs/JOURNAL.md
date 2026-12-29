@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Click the zoom percentage to type an exact value in Guided or Full page view.
 - Zoom out to 25% of the fitted page or panel. Fit still returns to 100%.
 - Keep the same zoom when changing pages, stepping through panels or jumping to bookmarks. Opening a comic starts at 100%.
 

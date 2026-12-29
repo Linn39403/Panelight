@@ -101,6 +101,7 @@ struct Reader {
     rtl: bool,
     ai: bool,
     zoom: f32,
+    zoom_edit: Option<String>,
     lens: lens::Lens,
     pan: Vec2,
     error: Option<String>,
@@ -137,6 +138,7 @@ impl Reader {
             rtl: false,
             ai: cfg!(feature = "ai") && asset("model/panels.onnx").is_file(),
             zoom: 1.,
+            zoom_edit: None,
             lens: lens::Lens::default(),
             pan: Vec2::ZERO,
             error: None,
@@ -261,6 +263,7 @@ impl Reader {
 
     fn recenter(&mut self) {
         self.peek_at = None;
+        self.zoom_edit = None;
         self.pan = Vec2::ZERO;
     }
 
@@ -328,6 +331,7 @@ impl Reader {
     }
 
     fn toggle_focus(&mut self) {
+        self.zoom_edit = None;
         self.focus_mode = !self.focus_mode;
         self.notice = None;
         self.filmstrip = None;
@@ -338,6 +342,13 @@ impl Reader {
     }
 
     fn keys(&mut self, ctx: &Context) {
+        // Digits, arrows and Escape belong to the editor while it is open.
+        if self.zoom_edit.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.zoom_edit = None;
+            }
+            return;
+        }
         if Popup::is_any_open(ctx) {
             self.peek_at = None;
             return;
@@ -480,6 +491,7 @@ impl Reader {
             || self.bookmarks_open
             || self.peek_at.is_some()
             || self.jump.is_some()
+            || self.zoom_edit.is_some()
             || !ui.rect_contains_pointer(ui.max_rect())
         {
             return;
@@ -816,6 +828,54 @@ impl Reader {
         }
     }
 
+    fn zoom_control(&mut self, ui: &mut Ui) {
+        let label = format!("{:.0}%", self.zoom * 100.);
+        let id = Id::new("zoom-percent");
+        let Some(text) = &mut self.zoom_edit else {
+            if ui
+                .add_sized([56., 34.], Button::new(label))
+                .on_hover_text("Enter zoom · 25%–800%")
+                .clicked()
+            {
+                self.peek_at = None;
+                self.zoom_edit = Some(String::new());
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            return;
+        };
+        let field = ui.add(
+            TextEdit::singleline(text)
+                .id(id)
+                .hint_text(label)
+                .horizontal_align(Align::Center)
+                .desired_width(47.)
+                .char_limit(8),
+        );
+        let input = text.trim();
+        let value = input
+            .strip_suffix('%')
+            .unwrap_or(input)
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .map(|n| f32::from(n) / 100.)
+            .filter(|n| (MIN_ZOOM..=MAX_ZOOM).contains(n));
+        let submit = ui.input(|i| i.key_pressed(Key::Enter));
+        if value.is_none() && (submit || input.len() >= 3) {
+            ui.painter()
+                .rect_stroke(field.rect, 3, (1., Color32::LIGHT_RED), StrokeKind::Inside);
+            field.show_tooltip_text("Enter a whole number from 25 to 800");
+        }
+        if submit && value.is_none() {
+            field.request_focus();
+        } else if field.lost_focus() || field.clicked_elsewhere() {
+            if let Some(zoom) = value {
+                self.zoom = zoom;
+            }
+            self.zoom_edit = None;
+        }
+    }
+
     fn footer(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let count = self.book.as_ref().map_or(0, |book| book.len);
@@ -881,7 +941,7 @@ impl Reader {
                 {
                     self.zoom = (self.zoom * 1.25).min(MAX_ZOOM);
                 }
-                ui.label(format!("{:.0}%", self.zoom * 100.));
+                self.zoom_control(ui);
                 if ui
                     .add_enabled(self.zoom > MIN_ZOOM, Button::new("−"))
                     .clicked()
@@ -1329,6 +1389,43 @@ mod tests {
         settle(&mut reader);
         assert!(reader.ahead.detail.is_none());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn typing_zoom_does_not_trigger_reader_shortcuts() {
+        let ctx = Context::default();
+        let mut reader = fixture(&ctx);
+        reader.zoom = 1.5;
+        reader.zoom_edit = Some(String::new());
+        ctx.memory_mut(|m| m.request_focus(Id::new("zoom-percent")));
+        for (key, text, expected) in [
+            (Key::Num0, "80%", 1.5),
+            (Key::Enter, "", 0.8),
+            (Key::Escape, "", 0.8),
+        ] {
+            if key == Key::Escape {
+                reader.zoom_edit = Some("200".into());
+            }
+            let mut input = RawInput::default();
+            input.events.push(Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            if !text.is_empty() {
+                input.events.push(Event::Text(text.into()));
+            }
+            ctx.run_ui(input, |ui| {
+                reader.keys(ui.ctx());
+                reader.zoom_control(ui);
+            })
+            .drop_without_applying_deltas();
+            assert_eq!(reader.zoom, expected);
+            assert!(reader.guided);
+        }
+        assert!(reader.zoom_edit.is_none());
     }
 
     #[test]
