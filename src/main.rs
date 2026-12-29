@@ -1128,7 +1128,8 @@ mod tests {
                     modifiers: Modifiers::NONE,
                 });
             }
-            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+                .drop_without_applying_deltas();
             assert_eq!(reader.panel, expected);
             reader.peek_at
         };
@@ -1213,7 +1214,8 @@ mod tests {
             if let Some(x) = x {
                 input.events.push(Event::PointerMoved(pos2(x, 490.)));
             }
-            let _ = ctx.run_ui(input, |ui| reader.show_filmstrip(ui));
+            ctx.run_ui(input, |ui| reader.show_filmstrip(ui))
+                .drop_without_applying_deltas();
             assert_eq!(reader.filmstrip, Some(expected), "at {time}");
             assert_eq!(reader.page, 0);
         }
@@ -1241,7 +1243,8 @@ mod tests {
                 repeat: false,
                 modifiers: Modifiers::NONE,
             });
-            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+                .drop_without_applying_deltas();
             assert_eq!(reader.filmstrip, Some(expected));
         }
         reader.toggle_strip();
@@ -1264,7 +1267,8 @@ mod tests {
                 max_texture_side: Some(4096),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| reader.canvas(ui));
+            ctx.run_ui(input, |ui| reader.canvas(ui))
+                .drop_without_applying_deltas();
         };
         let settle = |reader: &mut Reader| {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -1336,7 +1340,8 @@ mod tests {
         let ctx = Context::default();
         let mut reader = Reader::new();
         reader.current.panels = vec![[0, 0, 40, 40], [40, 0, 80, 40], [80, 0, 120, 40]];
-        let _ = ctx.run_ui(RawInput::default(), |_| {});
+        ctx.run_ui(RawInput::default(), |_| {})
+            .drop_without_applying_deltas();
         for (rtl, lines, modifiers, expected) in [
             (false, -1., Modifiers::NONE, 1),
             (false, 1., Modifiers::CTRL, 1),
@@ -1353,7 +1358,8 @@ mod tests {
                 phase: TouchPhase::Move,
                 modifiers,
             });
-            let _ = ctx.run_ui(input, |ui| reader.wheel(ui));
+            ctx.run_ui(input, |ui| reader.wheel(ui))
+                .drop_without_applying_deltas();
             assert_eq!(reader.panel, expected);
         }
     }
@@ -1378,7 +1384,8 @@ mod tests {
                 repeat: false,
                 modifiers: Modifiers::NONE,
             });
-            let _ = ctx.run_ui(input, |ui| reader.keys(ui.ctx()));
+            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+                .drop_without_applying_deltas();
             assert_eq!(reader.panel, expected);
         }
     }
