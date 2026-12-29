@@ -13,9 +13,10 @@ name="Panelight-$edition-$platform"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 out="$stage/$name"
-mkdir -p "$out/assets" dist
-cp LICENSE PERFORMANCE.md RAM.csv SAMPLE_PROMPT.txt architecture.svg "$out/"
-sed '/^\[Guided reading\]/d' GUIDE.md > "$out/GUIDE.md"
+mkdir -p "$out/assets" "$out/docs" dist
+cp LICENSE "$out/"
+cp docs/{architecture.svg,PERFORMANCE.md,RAM.csv} "$out/docs/"
+sed '/^\[Guided reading\]/d' docs/GUIDE.md > "$out/docs/GUIDE.md"
 cp -R assets/sample assets/panelight.svg "$out/assets/"
 features=()
 if [[ $edition == AI ]]; then

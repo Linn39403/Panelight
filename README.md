@@ -2,7 +2,7 @@
 
 A lightweight Rust comic reader that detects panels and guides you through them one at a time. Reading works offline.
 
-![Panelight Lite showing the first panel of Last Train to Orbit and five panel thumbnails](reader.png)
+![Panelight Lite showing the first panel of Last Train to Orbit and five panel thumbnails](docs/screenshots/reader.png)
 
 ## Reading
 
@@ -29,4 +29,4 @@ cargo run --locked --release --features ai
 
 [Builds](https://github.com/Linn39403/Panelight/actions/workflows/build.yml) include Linux x64 and experimental Windows x64 and macOS Apple Silicon packages.
 
-[Guide](GUIDE.md) · [RAM measurements](PERFORMANCE.md) · [MIT license](LICENSE)
+[Guide](docs/GUIDE.md) · [RAM measurements](docs/PERFORMANCE.md) · [MIT license](LICENSE)

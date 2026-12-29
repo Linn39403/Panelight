@@ -9,7 +9,7 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
-[Guided reading](reader.png) · [Full-page peek](peek.png) · [Magnifier](magnifier.png)
+[Guided reading](screenshots/reader.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
 
@@ -95,4 +95,4 @@ Both detectors return rectangles in page coordinates. Reading order is determine
 
 ## Credits
 
-Panel detection in the AI edition uses [Manga Panel Detector by forkger](https://huggingface.co/forkger/manga-panel-rfdetr), trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). Keep the model LICENSE and NOTICE with the weights. Training images are not included. The sample [Last Train to Orbit](assets/sample/Last%20Train%20to%20Orbit.png) was created with the built-in image generation tool using [this prompt](SAMPLE_PROMPT.txt).
+Panel detection in the AI edition uses [Manga Panel Detector by forkger](https://huggingface.co/forkger/manga-panel-rfdetr), trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). Keep the model LICENSE and NOTICE with the weights. Training images are not included. The sample [Last Train to Orbit](../assets/sample/Last%20Train%20to%20Orbit.png) was created with the built-in image generation tool using [this prompt](../assets/sample/SAMPLE_PROMPT.txt).
