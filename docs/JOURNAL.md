@@ -1,5 +1,9 @@
 # Panelight development journal
 
+## Unreleased
+
+- Zoom out to 25% of the fitted page or panel. Fit still returns to 100%.
+
 ## 0.3.1
 
 - Reduced false splits in full-page illustrations. AI respects strong single-page predictions and Lite checks for narrow offset fragments along dark lines.

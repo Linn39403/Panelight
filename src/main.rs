@@ -16,6 +16,8 @@ use eframe::egui::{self, *};
 use std::{path::PathBuf, time::Duration};
 
 const GOLD: Color32 = Color32::from_rgb(255, 205, 85);
+const MIN_ZOOM: f32 = 0.25;
+const MAX_ZOOM: f32 = 8.;
 const BAR: Color32 = Color32::from_rgb(30, 33, 42);
 const INK: Color32 = Color32::from_rgb(16, 18, 24);
 const MUTED: Color32 = Color32::from_rgb(166, 175, 194);
@@ -869,12 +871,18 @@ impl Reader {
                 if ui.button("Fit").on_hover_text("Reset zoom · 0").clicked() {
                     self.fit()
                 }
-                if ui.button("+").clicked() {
-                    self.zoom *= 1.25
+                if ui
+                    .add_enabled(self.zoom < MAX_ZOOM, Button::new("+"))
+                    .clicked()
+                {
+                    self.zoom = (self.zoom * 1.25).min(MAX_ZOOM);
                 }
                 ui.label(format!("{:.0}%", self.zoom * 100.));
-                if ui.button("−").clicked() {
-                    self.zoom /= 1.25
+                if ui
+                    .add_enabled(self.zoom > MIN_ZOOM, Button::new("−"))
+                    .clicked()
+                {
+                    self.zoom = (self.zoom / 1.25).max(MIN_ZOOM);
                 }
                 if self.lens.button(ui) {
                     self.toggle_lens();
@@ -952,7 +960,7 @@ impl Reader {
         if response.hovered() {
             self.zoom *= ui.input(|i| i.zoom_delta());
         }
-        self.zoom = self.zoom.clamp(1., 8.);
+        self.zoom = self.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
         let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
         self.pan = (self.pan + response.drag_delta()).clamp(-max_pan, max_pan);
@@ -1290,6 +1298,12 @@ mod tests {
         frame(&mut reader);
         assert_eq!(reader.current.texture.as_ref().unwrap().size(), [2048, 256]);
         assert!(!reader.book.as_ref().unwrap().loading);
+        reader.zoom = 0.1;
+        reader.pan = vec2(80., 50.);
+        frame(&mut reader);
+        assert_eq!((reader.zoom, reader.pan), (0.25, Vec2::ZERO));
+        reader.fit();
+        assert_eq!(reader.zoom, 1.);
         let ahead = reader.ahead.texture.as_ref().unwrap().id();
         let panels = reader.current.panels.clone();
         reader.zoom = 4.;
