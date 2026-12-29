@@ -7,6 +7,8 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 ## Try it
 
+[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/) with *Last Train to Orbit*. Click a thumbnail, use the arrow keys or swipe. On a phone, tap a panel on the full page to start Guided reading. The demo only includes the sample comic.
+
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
 [Guided reading](screenshots/reader.png) · [Panel editor](screenshots/editor.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)

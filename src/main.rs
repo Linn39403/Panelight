@@ -10,6 +10,8 @@ mod previews;
 mod progress;
 mod settings;
 mod volume;
+#[cfg(test)]
+mod web_sample;
 use previews::{Page, Resolution};
 use progress::{Position, Progress};
 

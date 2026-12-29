@@ -6,6 +6,8 @@
 
 A lightweight Rust comic reader that detects panels and guides you through them one at a time. Reading works offline.
 
+**[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/)** · Read the five-panel sample without installing anything.
+
 ![Panelight Lite showing the first panel of Last Train to Orbit and five panel thumbnails](docs/screenshots/reader.png)
 
 ## Reading
