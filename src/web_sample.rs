@@ -15,11 +15,11 @@ fn export() {
     let (w, h) = image.dimensions();
     fs::write(
         out.join("sample.js"),
-        format!("const page = [0, 0, {w}, {h}];\nconst panels = {panels:?};\n"),
+        format!("const samplePage = [0, 0, {w}, {h}];\nconst samplePanels = {panels:?};\n"),
     )
     .unwrap();
     fs::copy("assets/panelight.svg", out.join("panelight.svg")).unwrap();
-    for name in ["index.html", "reader.css", "reader.js"] {
+    for name in ["index.html", "reader.css", "reader.js", "worker.js"] {
         fs::copy(Path::new("web").join(name), out.join(name)).unwrap();
     }
 }

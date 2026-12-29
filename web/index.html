@@ -2,19 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1">
   <meta name="theme-color" content="#171a22">
-  <meta name="description" content="Read Last Train to Orbit, a five-panel sample of Panelight Lite’s guided comic reader.">
+  <meta name="description" content="Try guided comic reading with your own local comic or the five-panel sample. Files stay on your device.">
   <title>Last Train to Orbit · Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css">
-  <script defer src="sample.js"></script>
-  <script defer src="reader.js"></script>
+  <link rel="stylesheet" href="reader.css?v=2">
+  <script defer src="sample.js?v=2"></script>
+  <script defer src="reader.js?v=2"></script>
 </head>
 <body>
   <header>
     <div class="brand"><img src="panelight.svg" width="34" height="34" alt="">Panelight <b>LITE</b></div>
-    <h1>Last Train to Orbit <small>Sample comic</small></h1>
+    <input type="file" hidden id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
+    <button id="open" title="Open a CBZ, CBR, CB7, CBT or image. Your file stays on this device."><svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11z"/></svg>Open comic</button>
+    <h1><span id="name">Last Train to Orbit</span><small id="source">Sample comic</small></h1>
     <div class="modes">
       <button id="guided" aria-pressed="true" title="Guided reading (G)">Guided</button>
       <button id="full" aria-pressed="false" title="View full page (G)">Full page</button>
@@ -26,6 +28,14 @@
     <div id="art"><img src="sample.webp" alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
     <button id="exit" title="Exit focus mode (F)" hidden>Exit focus</button>
   </main>
+  <section id="pages" hidden aria-label="Comic pages">
+    <button id="sample" title="Close comic and return to the sample">Sample</button>
+    <button id="pagePrev" aria-label="Previous page" title="Page Up">‹</button>
+    <label>Page <input id="pageNumber" type="number" inputmode="numeric" min="1" value="1" aria-label="Page number"></label>
+    <span id="total"></span>
+    <button id="pageNext" aria-label="Next page" title="Page Down">›</button>
+  </section>
+  <div id="notice" hidden role="status"><span></span><button id="dismiss">Dismiss</button></div>
   <footer>
     <div class="tools">
       <button id="focus" title="Focus mode (F)" aria-label="Focus mode"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
@@ -46,7 +56,7 @@
   <dialog aria-labelledby="title">
     <button id="close" aria-label="Close shortcuts">×</button>
     <h2 id="title">Reader shortcuts</h2>
-    <p>Try the five panels of <em>Last Train to Orbit</em>. Open the full page and select any panel to start there.</p>
+    <p>Open a CBZ, CBR, CB7, CBT or image. Your file stays on this device. Use Page Up and Page Down to skip pages, or tap a panel in Full page view.</p>
     <dl>
       <dt>← → or wheel</dt><dd>Move between panels</dd>
       <dt>Space</dt><dd>Tap to advance, hold to peek</dd>
@@ -55,7 +65,7 @@
       <dt>+ / − or Ctrl + wheel</dt><dd>Zoom, then drag to pan</dd>
       <dt>0</dt><dd>Fit the artwork</dd>
     </dl>
-    <p>This demo uses the bundled sample. To read your own comics, <a href="https://github.com/Linn39403/Panelight/releases/latest">get Panelight Lite</a>.</p>
+    <p>For PDFs, bookmarks and offline reading, <a href="https://github.com/Linn39403/Panelight/releases/latest">get Panelight Lite</a>. · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
   </dialog>
   <noscript>Enable JavaScript for guided reading.</noscript>
 </body>

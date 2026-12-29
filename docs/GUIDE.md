@@ -7,7 +7,11 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 ## Try it
 
-[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/) with *Last Train to Orbit*. Click a thumbnail, use the arrow keys or swipe. On a phone, tap a panel on the full page to start Guided reading. The demo only includes the sample comic.
+[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/). Choose **Open comic** or drop a CBZ, CBR, CB7, CBT or image onto the reader. ZIP, RAR, 7z and tar extensions work too. The browser runs Lite detection on your device. It never uploads your comic or saves your reading history.
+
+Click a thumbnail, use the arrow keys or swipe. On a phone, tap a panel in Full page view to start Guided reading. Use Page Up, Page Down or the page number to jump. Choose **Sample** to close your comic and return to *Last Train to Orbit*. For PDFs, folders or saved progress, use the desktop app.
+
+## Desktop app
 
 Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
@@ -100,6 +104,18 @@ cargo test --release --features ai
 cargo test --release detection_timing -- --ignored --nocapture
 cargo test --release --features ai detection_timing -- --ignored --nocapture
 ```
+
+### Browser demo
+
+On x86-64 Linux, install `cwebp` (Ubuntu package `webp`) and Node.js 22.12 or later. The build script downloads a pinned wasm-bindgen binary and checks its SHA-256 digest.
+
+```sh
+rustup target add wasm32-unknown-unknown
+./scripts/build-web.sh
+node web/check.mjs
+```
+
+Serve `dist/web` over HTTP to test locally. Opening the sample skips the WebAssembly download. Selecting a local file starts a worker that reads pages on demand. The demo limits each image to 64 MiB, 48 megapixels and 16,384 pixels per side. It scales the longest side to at most 2,048 pixels for display.
 
 ## Architecture
 

@@ -1,7 +1,8 @@
 "use strict";
 const el = id => document.getElementById(id);
 const stage = el("stage"), art = el("art"), help = document.querySelector("dialog");
-const [,, width, height] = page;
+let page = samplePage, panels = samplePanels, buttons;
+let book, pending, imageUrl, number = 1, total = 1;
 let full = matchMedia("(max-width: 820px) and (orientation: portrait)").matches;
 let index = 0, zoom = 1, x = 0, y = 0;
 let drag, peek = false, timer, lastWheel = -Infinity;
@@ -12,19 +13,20 @@ function crop(node, [l,t,r,b], w, h, factor = 1) {
   node.style.width = (r-l)*k + "px";
   node.style.height = (b-t)*k + "px";
   Object.assign(node.firstElementChild.style, {
-    left: -l*k+"px", top: -t*k+"px", width: width*k+"px", height: height*k+"px"
+    left: -l*k+"px", top: -t*k+"px", width: page[2]*k+"px", height: page[3]*k+"px"
   });
   return k;
 }
 
-const buttons = panels.map((box, i) => {
+function thumbnail(box, i) {
   const button = document.createElement("button");
   button.setAttribute("aria-label", "Panel " + (i+1));
-  button.innerHTML = '<div><img alt="" src="sample.webp"></div><span>' + (i+1) + '</span>';
+  button.innerHTML = '<div><img alt=""></div><span>' + (i+1) + '</span>';
+  button.querySelector("img").src = art.firstChild.src;
   button.onclick = () => select(i);
   el("thumbs").append(button);
   return button;
-});
+}
 
 function draw() {
   const pad = stage.clientWidth < 700 ? 16 : 48;
@@ -51,9 +53,9 @@ function render() {
   buttons.forEach((button,i) => button.setAttribute("aria-current", !full && i === index));
   el("guided").setAttribute("aria-pressed", !full);
   el("full").setAttribute("aria-pressed", full);
-  el("prev").disabled = !full && index === 0;
-  el("next").disabled = !full && index === panels.length-1;
-  el("count").textContent = full ? "Page 1 / 1" : "Panel " + (index+1) + " / " + panels.length;
+  el("prev").disabled = number === 1 && (full ? total > 1 : index === 0);
+  el("next").disabled = number === total && (full ? total > 1 : index === panels.length-1);
+  el("count").textContent = full ? "Page " + number + " / " + total : "Panel " + (index+1) + " / " + panels.length;
   el("scale").textContent = Math.round(zoom*100) + "%";
   el("minus").disabled = zoom <= 0.25;
   el("plus").disabled = zoom >= 8;
@@ -71,9 +73,14 @@ function select(i, showPage = false) {
   full = showPage;
   x = y = 0;
   render();
+  if (!full) buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
 }
 function step(delta) {
-  select(full ? (delta > 0 ? 0 : panels.length-1) : index+delta);
+  if (pending || peek) return;
+  const next = index + delta;
+  if (full && total === 1) select(delta > 0 ? 0 : panels.length-1);
+  else if (full || next < 0 || next >= panels.length) turn(number + delta, delta < 0 && !full);
+  else select(next);
 }
 function setZoom(value, point) {
   if (peek) return;
@@ -136,8 +143,8 @@ stage.onpointerup = e => {
   else if (Math.hypot(dx,dy) < 6) {
     const bounds = art.getBoundingClientRect();
     if (full) {
-      const px = width * (e.clientX-bounds.left)/bounds.width;
-      const py = height * (e.clientY-bounds.top)/bounds.height;
+      const px = page[2] * (e.clientX-bounds.left)/bounds.width;
+      const py = page[3] * (e.clientY-bounds.top)/bounds.height;
       select(panels.findIndex(([l,t,r,b]) => l <= px && px < r && t <= py && py < b));
     } else if (!el("exit").hidden || e.pointerType === "touch") {
       step(e.clientX < bounds.left + bounds.width/2 ? -1 : 1);
@@ -155,7 +162,13 @@ function releaseSpace(advance) {
   } else if (advance) step(1);
 }
 window.onkeydown = e => {
+  if (e.target === el("pageNumber")) {
+    if (e.key === "Escape") e.target.value = number;
+    if (["Escape","Enter"].includes(e.key)) e.target.blur();
+    return;
+  }
   if (help.open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape" && !el("notice").hidden) { dismiss(); return; }
   if (e.key === " ") {
     if (e.target.matches("button:focus-visible") && !timer) return;
     e.preventDefault();
@@ -164,6 +177,8 @@ window.onkeydown = e => {
   }
   if (timer) return;
   switch (e.key.toLowerCase()) {
+    case "pagedown": turn(number+1); break;
+    case "pageup": turn(number-1); break;
     case "arrowright": step(1); break;
     case "arrowleft": step(-1); break;
     case "g": select(index, !full); break;
@@ -180,5 +195,97 @@ window.onkeydown = e => {
 window.onkeyup = e => { if (e.key === " ") releaseSpace(true); };
 window.onblur = () => { drag = null; releaseSpace(false); };
 window.onresize = resize;
-resize();
-render();
+
+function showPage(data, last = false) {
+  releaseSpace(false);
+  drag = null;
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = data.blob && URL.createObjectURL(data.blob);
+  ({page,panels,number,total} = data);
+  art.firstChild.src = imageUrl || "sample.webp";
+  document.title = book ? "Panelight Lite" : "Last Train to Orbit · Panelight Lite";
+  art.firstChild.alt = el("name").textContent = book ? book.name : "Last Train to Orbit";
+  el("source").textContent = book ? "Local file · Only on this device" : "Sample comic";
+  el("pages").hidden = !book;
+  el("pageNumber").value = number;
+  el("pageNumber").max = total;
+  el("pagePrev").disabled = number === 1;
+  el("pageNext").disabled = number === total;
+  el("total").textContent = "/ " + total;
+  el("thumbs").replaceChildren();
+  el("thumbs").style.setProperty("--panels", panels.length);
+  buttons = panels.map(thumbnail);
+  index = last ? panels.length - 1 : 0;
+  x = y = 0;
+  resize();
+  render();
+  buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
+}
+
+function notice(text, cancel = false) {
+  el("notice").firstChild.textContent = text;
+  el("dismiss").textContent = cancel ? "Cancel" : "Dismiss";
+  el("notice").hidden = !text;
+}
+function dismiss() {
+  notice("");
+  if (pending && pending === book) return;
+  pending?.worker.terminate();
+  pending = null;
+}
+function read(source, target, last, file) {
+  pending = source;
+  const worker = source.worker;
+  notice(file ? "Opening on this device…" : "Reading page " + target + "…", !!file);
+  const fail = message => {
+    if (source !== pending) return;
+    if (source !== book) worker.terminate();
+    pending = null;
+    notice(message);
+  };
+  worker.onerror = () => fail("Could not start the local reader. Try reloading the page.");
+  worker.onmessage = ({data}) => {
+    if (source !== pending || target !== data.number) return;
+    if (data.error) return fail(data.error);
+    if (file) {
+      book?.worker.terminate();
+      book = source;
+      zoom = 1;
+    }
+    pending = null;
+    notice("");
+    showPage(data,last);
+  };
+  worker.postMessage({file,number:target});
+}
+function turn(target,last = false) {
+  el("pageNumber").value = number;
+  if (!book || pending || !Number.isInteger(target) || target < 1 || target > total || target === number) return;
+  read(book,target,last);
+}
+function openComic(file) {
+  if (!file) return;
+  dismiss();
+  if (!/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|png|jpg|jpeg|jfif|apng|gif|bmp|webp)$/i.test(file.name)) {
+    notice("Choose a CBZ, CBR, CB7, CBT or image. Use the desktop app for PDF.");
+    return;
+  }
+  read({worker:new Worker("worker.js",{type:"module"}),name:file.name},1,false,file);
+}
+function sample() {
+  dismiss();
+  book?.worker.terminate();
+  pending = book = null;
+  zoom = 1;
+  showPage({page:samplePage,panels:samplePanels,number:1,total:1});
+}
+el("open").onclick = () => el("file").click();
+el("file").onchange = e => { openComic(e.target.files[0]); e.target.value = ""; };
+el("pagePrev").onclick = () => turn(number-1);
+el("pageNext").onclick = () => turn(number+1);
+el("pageNumber").onchange = e => turn(e.target.valueAsNumber);
+el("dismiss").onclick = dismiss;
+el("sample").onclick = sample;
+window.ondragover = e => e.preventDefault();
+window.ondrop = e => { e.preventDefault(); openComic(e.dataTransfer.files[0]); };
+sample();

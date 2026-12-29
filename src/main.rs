@@ -1,3 +1,4 @@
+mod archive;
 mod book;
 mod bookmarks;
 mod detect;

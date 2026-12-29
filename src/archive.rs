@@ -1,0 +1,191 @@
+//! Comic containers shared by the desktop reader and the browser worker.
+use std::{
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
+use zip::ZipArchive;
+
+const MAX_ENTRY: u64 = 64 * 1024 * 1024;
+
+pub enum Archive<R: Read + Seek> {
+    Zip(ZipArchive<R>, Vec<String>),
+    Rar(Box<rar_reader::Archive<R>>, Vec<usize>),
+    SevenZip(Box<sevenz_rust2::ArchiveReader<R>>, Vec<String>),
+    Tar(R, Vec<(u64, u64)>),
+}
+
+pub(crate) fn extension(path: &Path) -> String {
+    path.extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+}
+
+pub(crate) fn is_page(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "jpg" | "jpeg" | "jfif" | "png" | "apng" | "webp" | "gif" | "bmp"
+    ) && !path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .starts_with('.')
+        && !path.iter().any(|part| part == "__MACOSX")
+}
+
+fn message(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+impl<R: Read + Seek> Archive<R> {
+    pub fn open(mut file: R, extension: &str) -> Result<Self, String> {
+        // Some readers rename archives without converting the container.
+        let mut signature = [0; 6];
+        file.read_exact(&mut signature).map_err(message)?;
+        file.rewind().map_err(message)?;
+        let archive = match &signature {
+            b"Rar!\x1a\x07" => {
+                let mut limits = rar_reader::Limits::default();
+                limits.max_entry_size = MAX_ENTRY;
+                limits.max_memory = 128 << 20;
+                let archive = rar_reader::Archive::with_limits(file, limits).map_err(message)?;
+                let entries = archive.entries();
+                let mut pages: Vec<_> = (0..entries.len())
+                    .filter(|&i| entries[i].is_file() && is_page(Path::new(&entries[i].name)))
+                    .collect();
+                pages.sort_by(|&a, &b| {
+                    natord::compare_ignore_case(&entries[a].name, &entries[b].name)
+                });
+                Self::Rar(Box::new(archive), pages)
+            }
+            b"7z\xbc\xaf\x27\x1c" => {
+                let archive = sevenz_rust2::ArchiveReader::new_with_memory_limit(
+                    file,
+                    Default::default(),
+                    128 * 1024,
+                )
+                .map_err(message)?;
+                let mut pages = Vec::new();
+                for entry in &archive.archive().files {
+                    if !entry.is_directory && is_page(Path::new(&entry.name)) {
+                        if entry.size > MAX_ENTRY {
+                            return Err("Archived image exceeds 64 MiB".into());
+                        }
+                        pages.push(entry.name.clone());
+                    }
+                }
+                pages.sort_by(|a, b| natord::compare_ignore_case(a, b));
+                // read_file selects the last occurrence of a duplicate 7z path.
+                pages.dedup();
+                Self::SevenZip(Box::new(archive), pages)
+            }
+            [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] | [b'P', b'K', 7, 8, ..] => {
+                let archive = ZipArchive::new(file).map_err(message)?;
+                let mut pages: Vec<_> = archive
+                    .file_names()
+                    .filter(|name| !name.ends_with('/') && is_page(Path::new(name)))
+                    .map(str::to_owned)
+                    .collect();
+                pages.sort_by(|a, b| natord::compare_ignore_case(a, b));
+                Self::Zip(archive, pages)
+            }
+            _ if extension.eq_ignore_ascii_case("cbt") || extension.eq_ignore_ascii_case("tar") => {
+                // Store byte ranges so turning a page never rescans the tarball.
+                let mut archive = tar::Archive::new(file);
+                let mut pages = Vec::new();
+                for entry in archive.entries_with_seek().map_err(message)? {
+                    let entry = entry.map_err(message)?;
+                    let name = entry.path().map_err(message)?;
+                    if entry.header().entry_type().is_file() && is_page(&name) {
+                        pages.push((
+                            name.to_string_lossy().into_owned(),
+                            (entry.raw_file_position(), entry.size()),
+                        ));
+                    }
+                }
+                pages.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
+                Self::Tar(
+                    archive.into_inner(),
+                    pages.into_iter().map(|(_, range)| range).collect(),
+                )
+            }
+            _ => return Err("Unrecognized comic archive. Check the file format.".into()),
+        };
+        if archive.len() == 0 {
+            return Err("No readable pages found".into());
+        }
+        Ok(archive)
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Zip(_, names) | Self::SevenZip(_, names) => names.len(),
+            Self::Rar(_, pages) => pages.len(),
+            Self::Tar(_, pages) => pages.len(),
+        }
+    }
+
+    pub fn page(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        if index >= self.len() {
+            return Err("Page out of range".into());
+        }
+        match self {
+            Self::Rar(archive, pages) => archive.extract_to_vec(pages[index]).map_err(message),
+            Self::SevenZip(archive, names) => archive.read_file(&names[index]).map_err(message),
+            Self::Tar(file, pages) => {
+                let (start, size) = pages[index];
+                file.seek(SeekFrom::Start(start)).map_err(message)?;
+                read_entry(file.take(size), size)
+            }
+            Self::Zip(archive, names) => {
+                let entry = archive.by_name(&names[index]).map_err(message)?;
+                let size = entry.size();
+                read_entry(entry, size)
+            }
+        }
+    }
+}
+
+fn read_entry(entry: impl Read, size: u64) -> Result<Vec<u8>, String> {
+    if size > MAX_ENTRY {
+        return Err("Archived image exceeds 64 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    entry
+        .take(MAX_ENTRY + 1)
+        .read_to_end(&mut bytes)
+        .map_err(message)?;
+    if bytes.len() as u64 > MAX_ENTRY {
+        return Err("Archived image exceeds 64 MiB".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    #[test]
+    fn in_memory_archive_returns_original_bytes_in_natural_order() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["10.APNG", "2.Jfif", "._2.jpg", "__MACOSX/1.png", "info.xml"] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(name.as_bytes()).unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        let mut book = Archive::open(Cursor::new(&bytes), "cbz").unwrap();
+        assert_eq!(book.len(), 2);
+        assert_eq!(book.page(1).unwrap(), b"10.APNG");
+        assert_eq!(book.page(0).unwrap(), b"2.Jfif");
+        assert!(book.page(2).is_err());
+    }
+
+    #[test]
+    fn rejects_oversize_and_empty_archives() {
+        assert!(read_entry(std::io::empty(), MAX_ENTRY + 1).is_err());
+        let zip = ZipWriter::new(Cursor::new(Vec::new())).finish().unwrap();
+        assert!(Archive::open(Cursor::new(zip.into_inner()), "zip").is_err());
+    }
+}

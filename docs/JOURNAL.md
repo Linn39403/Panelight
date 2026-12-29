@@ -2,7 +2,7 @@
 
 ## 0.4.0
 
-- Try the bundled sample in a browser. GitHub Actions runs Lite detection at build time and publishes a static reader.
+- The browser demo opens local comic archives and images with **Open comic** or drag and drop. Lite runs on the device and loads only when a reader opens a file. The bundled sample still uses panel coordinates computed at build time.
 - Lite keeps short, sparse lines of dialogue with the artwork when a narrow white gap would otherwise cut them off.
 - Edit panels with E. Split, merge or change reading order, then save locally or restore automatic detection.
 - Removed the W shortcut and Keep page whole button. Earlier whole-page overrides are ignored. Existing panel edits still apply.

@@ -1,3 +1,4 @@
+use crate::archive::{Archive, extension, is_page};
 use hayro::{
     PixmapSettings, RenderCache, hayro_syntax::Pdf, vello_cpu::color::palette::css::WHITE,
 };
@@ -6,42 +7,20 @@ use image::{
 };
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Cursor, Seek},
     path::{Path, PathBuf},
 };
-use zip::ZipArchive;
 
 pub const EXTENSIONS: &[&str] = &[
     "cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z", "tar", "pdf", "jpg", "jpeg", "png", "webp",
     "bmp", "gif",
 ];
-const MAX_ENTRY: u64 = 64 * 1024 * 1024;
 const PDF_LONG_EDGE: u32 = 3200;
 
 pub enum Book {
     Images(Vec<PathBuf>),
-    Zip(ZipArchive<File>, Vec<String>),
-    Rar(Box<rar_reader::Archive<File>>, Vec<usize>),
-    SevenZip(Box<sevenz_rust2::ArchiveReader<File>>, Vec<String>),
-    Tar(File, Vec<(u64, u64)>),
+    Archive(Archive<File>),
     Pdf(Pdf),
-}
-
-fn extension(path: &Path) -> String {
-    path.extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_lowercase()
-}
-
-fn is_page(path: &Path) -> bool {
-    image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
-        && !path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .starts_with('.')
-        && !path.iter().any(|part| part == "__MACOSX")
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -56,82 +35,6 @@ impl Book {
             path.file_stem()
         };
         name.unwrap_or_default().to_string_lossy().into_owned()
-    }
-
-    fn archive(path: &Path) -> Result<Self, String> {
-        let mut file = File::open(path).map_err(message)?;
-        // Some readers rename archives without converting the container.
-        let mut signature = [0; 6];
-        file.read_exact(&mut signature).map_err(message)?;
-        file.rewind().map_err(message)?;
-        match &signature {
-            b"Rar!\x1a\x07" => {
-                let mut limits = rar_reader::Limits::default();
-                limits.max_entry_size = MAX_ENTRY;
-                limits.max_memory = 128 << 20;
-                let archive = rar_reader::Archive::with_limits(file, limits).map_err(message)?;
-                let entries = archive.entries();
-                let mut pages: Vec<_> = (0..entries.len())
-                    .filter(|&i| entries[i].is_file() && is_page(Path::new(&entries[i].name)))
-                    .collect();
-                pages.sort_by(|&a, &b| {
-                    natord::compare_ignore_case(&entries[a].name, &entries[b].name)
-                });
-                Ok(Self::Rar(Box::new(archive), pages))
-            }
-            b"7z\xbc\xaf\x27\x1c" => {
-                let archive = sevenz_rust2::ArchiveReader::new_with_memory_limit(
-                    file,
-                    Default::default(),
-                    128 * 1024,
-                )
-                .map_err(message)?;
-                let mut pages = Vec::new();
-                for entry in &archive.archive().files {
-                    if !entry.is_directory && is_page(Path::new(&entry.name)) {
-                        if entry.size > MAX_ENTRY {
-                            return Err("Archived image exceeds 64 MiB".into());
-                        }
-                        pages.push(entry.name.clone());
-                    }
-                }
-                pages.sort_by(|a, b| natord::compare_ignore_case(a, b));
-                // read_file selects the last occurrence of a duplicate 7z path.
-                pages.dedup();
-                Ok(Self::SevenZip(Box::new(archive), pages))
-            }
-            [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] | [b'P', b'K', 7, 8, ..] => {
-                let archive = ZipArchive::new(file).map_err(message)?;
-                let mut pages: Vec<_> = archive
-                    .file_names()
-                    .filter(|name| !name.ends_with('/') && is_page(Path::new(name)))
-                    .map(str::to_owned)
-                    .collect();
-                pages.sort_by(|a, b| natord::compare_ignore_case(a, b));
-                Ok(Self::Zip(archive, pages))
-            }
-            _ if matches!(extension(path).as_str(), "cbt" | "tar") => {
-                // Store byte ranges so turning a page never rescans the tarball.
-                let mut archive = tar::Archive::new(file);
-                let mut pages = Vec::new();
-                for entry in archive.entries_with_seek().map_err(message)? {
-                    let entry = entry.map_err(message)?;
-                    let name = entry.path().map_err(message)?;
-                    if entry.header().entry_type().is_file() && is_page(&name) {
-                        pages.push((
-                            name.to_string_lossy().into_owned(),
-                            (entry.raw_file_position(), entry.size()),
-                        ));
-                    }
-                }
-                pages.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
-                Ok(Self::Tar(
-                    archive.into_inner(),
-                    pages.into_iter().map(|(_, range)| range).collect(),
-                ))
-            }
-            _ => Err("Unrecognized comic archive. Check the file format.".into()),
-        }
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -151,8 +54,8 @@ impl Book {
             return Err("File unavailable".into());
         } else {
             match extension(path).as_str() {
-                "zip" | "cbz" | "rar" | "cbr" | "7z" | "cb7" | "tar" | "cbt" => {
-                    Self::archive(path)?
+                ext @ ("zip" | "cbz" | "rar" | "cbr" | "7z" | "cb7" | "tar" | "cbt") => {
+                    Self::Archive(Archive::open(File::open(path).map_err(message)?, ext)?)
                 }
                 "pdf" => Self::Pdf(Pdf::new(fs::read(path).map_err(message)?).map_err(message)?),
                 ext if EXTENSIONS.contains(&ext) => Self::Images(vec![path.to_owned()]),
@@ -168,9 +71,7 @@ impl Book {
     pub fn len(&self) -> usize {
         match self {
             Self::Images(paths) => paths.len(),
-            Self::Zip(_, names) | Self::SevenZip(_, names) => names.len(),
-            Self::Rar(_, pages) => pages.len(),
-            Self::Tar(_, pages) => pages.len(),
+            Self::Archive(archive) => archive.len(),
             Self::Pdf(pdf) => pdf.pages().len(),
         }
     }
@@ -201,21 +102,7 @@ impl Book {
             Self::Images(paths) => {
                 decode(BufReader::new(File::open(&paths[index]).map_err(message)?))
             }
-            Self::Rar(archive, pages) => decode(Cursor::new(
-                archive.extract_to_vec(pages[index]).map_err(message)?,
-            )),
-            Self::SevenZip(archive, names) => decode(Cursor::new(
-                archive.read_file(&names[index]).map_err(message)?,
-            )),
-            Self::Tar(file, pages) => {
-                let (start, size) = pages[index];
-                file.seek(SeekFrom::Start(start)).map_err(message)?;
-                decode_entry(file.take(size))
-            }
-            Self::Zip(archive, names) => {
-                let entry = archive.by_name(&names[index]).map_err(message)?;
-                decode_entry(entry)
-            }
+            Self::Archive(archive) => decode(Cursor::new(archive.page(index)?)),
             Self::Pdf(pdf) => {
                 let page = &pdf.pages()[index];
                 let (w, h) = page.render_dimensions();
@@ -269,18 +156,6 @@ impl Book {
         image.apply_orientation(orientation);
         Ok((image.into_rgb8(), source_edge))
     }
-}
-
-fn decode_entry(entry: impl Read) -> Result<(DynamicImage, Orientation), String> {
-    let mut bytes = Vec::new();
-    entry
-        .take(MAX_ENTRY + 1)
-        .read_to_end(&mut bytes)
-        .map_err(message)?;
-    if bytes.len() as u64 > MAX_ENTRY {
-        return Err("Archived image exceeds 64 MiB".into());
-    }
-    decode(Cursor::new(bytes))
 }
 
 fn decode(stream: impl BufRead + Seek) -> Result<(DynamicImage, Orientation), String> {
