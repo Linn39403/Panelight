@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- Lite keeps short, sparse lines of dialogue with the artwork when a narrow white gap would otherwise cut them off.
+
 - Edit panels with E. Split, merge or change reading order, then save locally or restore automatic detection.
 - Removed the W shortcut and Keep page whole button. Earlier whole-page overrides are ignored. Existing panel edits still apply.
 - See page progress on recent covers. The existing cover worker calculates the percentage.

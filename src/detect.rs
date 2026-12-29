@@ -2,7 +2,7 @@
 //! in original page pixels.
 #[cfg(feature = "ai")]
 use image::imageops;
-use image::{GrayImage, Pixel, RgbImage};
+use image::{GenericImageView, GrayImage, Pixel, RgbImage};
 #[cfg(feature = "ai")]
 use ort::{session::Session, value::Tensor};
 #[cfg(feature = "ai")]
@@ -197,6 +197,27 @@ fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
                 _ => spans.push((i, i + 1)),
             }
         }
+        // White space between lines of dialogue can look like a gutter at a
+        // panel edge. Attach short, sparse runs before filtering by size.
+        if !dark && axis == 1 {
+            let text_like = |&(top, bottom): &(u32, u32)| {
+                let (w, h) = (rect[2] - rect[0], bottom - top);
+                h <= min * 3 / 2
+                    && image
+                        .view(rect[0], top, w, h)
+                        .pixels()
+                        .filter(|(_, _, p)| p[0] < 231)
+                        .nth((w * h / 2) as usize)
+                        .is_none()
+            };
+            spans.dedup_by(|next, prev| {
+                let join = next.0 - prev.1 <= gap * 2 && (text_like(prev) || text_like(next));
+                if join {
+                    prev.1 = next.1;
+                }
+                join
+            });
+        }
         spans.retain(|(a, b)| b - a >= min);
         if let &[(a, b)] = spans.as_slice() {
             rect[axis] = a;
@@ -251,6 +272,29 @@ mod tests {
                 }
             }
             assert_eq!(detect(&img, false).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn dialogue_stays_with_the_panel_across_narrow_line_spacing() {
+        // The text block can fall just below or just above the minimum panel
+        // height. A real two-pixel gutter in the adjacent column must survive.
+        for lines in [4, 5] {
+            let page = RgbImage::from_fn(640, 960, |x, y| {
+                let text = (30..280).contains(&x)
+                    && (30..30 + lines * 10).contains(&y)
+                    && y % 10 < 9
+                    && x % 8 < 4;
+                let left = (10..300).contains(&x) && (31 + lines * 10..930).contains(&y);
+                let right =
+                    (330..620).contains(&x) && (30..930).contains(&y) && !(90..92).contains(&y);
+                Rgb([if text || left || right { 0 } else { 255 }; 3])
+            });
+            for image in [&page, &image::imageops::flip_vertical(&page)] {
+                let panels = detect(image, false).unwrap();
+                assert_eq!(panels.len(), 3);
+                assert!(panels.contains(&[10, 30, 300, 930]));
+            }
         }
     }
 
