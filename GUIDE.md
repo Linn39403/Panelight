@@ -2,8 +2,8 @@
 
 A Linux-first offline comic reader written in Rust. The two editions share the same controls and original five-panel sample.
 
-- **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops.
-- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. It tries Lite detection if the model is missing or returns fewer than two panels. The model is trained on manga and can make mistakes on color comics or unusual layouts.
+- **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
+- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts.
 
 ## Try it
 
@@ -45,7 +45,7 @@ Detail can take a moment to appear while the next page is being prepared. The li
 | Skip to the next or previous page | Page Down or Page Up |
 | Change reading order | Click the direction at top right |
 | Zoom, pan, reset zoom | Ctrl+wheel, drag, 0 or Fit |
-| Magnify under the pointer | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
+| Circular magnifier | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |
 | Open a file or folder | Ctrl+O or Ctrl+Shift+O |

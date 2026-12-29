@@ -2,7 +2,8 @@
 
 ## 0.3.1
 
-- Added a pointer magnifier for Guided, Full page and Focus views. Toggle it with Z, middle-click or Lens. It reuses the displayed texture and keeps the reading position.
+- Reduced false splits in full-page illustrations. AI respects strong single-page predictions and Lite checks for narrow offset fragments along dark lines.
+- Added a circular pointer magnifier for Guided, Full page and Focus views. Toggle it with Z, middle-click or Lens. It reuses the displayed texture and keeps the reading position.
 - CI now cross-compiles Apple Silicon packages on Intel Macs when running automatically. Native Apple Silicon tests are available from Run workflow.
 - Replaced the Low memory checkbox with automatic resolution in Lite and AI. Pages start at up to 2,048 pixels. Guided reading and zoom can request sharper artwork without repeating panel detection.
 - The existing page worker handles detail after preparing the next page. Turning the page frees the extra texture.

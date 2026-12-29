@@ -17,7 +17,7 @@ pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
         if model.is_file() {
             let mut boxes =
                 infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
-            if boxes.len() >= 2 {
+            if !boxes.is_empty() {
                 order(&mut boxes, false);
                 return Ok(boxes);
             }
@@ -73,9 +73,15 @@ fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
         .get("labels")
         .ok_or("Missing labels")?
         .try_extract_tensor::<f32>()?;
+    Ok(model_panels(image, dets, labels))
+}
+
+#[cfg(feature = "ai")]
+fn model_panels(image: &RgbImage, dets: &[f32], labels: &[f32]) -> Vec<Rect> {
     let x = |v: f32| (v.clamp(0.0, 1.0) * image.width() as f32).round() as u32;
     let y = |v: f32| (v.clamp(0.0, 1.0) * image.height() as f32).round() as u32;
     let mut panels = Vec::new();
+    let mut single_logit = 0.;
     for (&[cx, cy, w, h], scores) in dets.as_chunks::<4>().0.iter().zip(labels.chunks_exact(5)) {
         // Class 1 is panel. Compare the logit directly to 40% confidence.
         if scores[1] < (0.4_f32 / 0.6).ln() || w < 0.03 || h < 0.03 {
@@ -88,10 +94,21 @@ fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
             y(cy + h / 2.),
         );
         if l < r && t < b {
+            single_logit = scores[1];
             panels.push([l, t, r, b]);
         }
     }
-    Ok(panels)
+    // A confident full-page prediction beats incidental gutters in the artwork.
+    // Keep all page edges, and let gutters handle partial or uncertain hits.
+    if let [[l, t, r, b]] = panels[..] {
+        let (w, h) = image.dimensions();
+        if single_logit >= (0.9_f32 / 0.1).ln() && (r - l) * 10 >= w * 9 && (b - t) * 10 >= h * 9 {
+            panels[0] = [0, 0, w, h];
+        } else {
+            panels.clear();
+        }
+    }
+    panels
 }
 
 /// Prefer row breaks, then columns, keeping vertically stacked panels together.
@@ -135,6 +152,19 @@ fn gutters(image: &RgbImage) -> Vec<Rect> {
     for dark in [false, true] {
         boxes.clear();
         cut(&gray, dark, [0, 0, tw, th], &mut boxes);
+        // A thin black stroke can isolate a short sliver of a splash page.
+        // Keep aligned columns, wide gutters, and layouts with more panels.
+        if dark
+            && let [left, right] = boxes.as_slice()
+            && left[2] <= right[0]
+            && left[1] < right[3]
+            && right[1] < left[3]
+            && (right[0] - left[2]) * 50 < tw
+            && (left[2] - left[0]).min(right[2] - right[0]) * 3 < tw
+            && left[1].abs_diff(right[1]).max(left[3].abs_diff(right[3])) * 10 > th
+        {
+            boxes.clear();
+        }
         if boxes.len() > 1 {
             break;
         }
@@ -222,6 +252,39 @@ mod tests {
             }
             assert_eq!(detect(&img, false).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn dark_stroke_inside_a_splash_page() {
+        let page = |gap, top| {
+            RgbImage::from_fn(600, 800, |x, y| {
+                let art = x < 450 || (x >= 450 + gap && y >= top);
+                Rgb([if art { 160 } else { 0 }; 3])
+            })
+        };
+        let splash = page(4, 160);
+        for image in [splash.clone(), image::imageops::flip_horizontal(&splash)] {
+            assert_eq!(detect(&image, false).unwrap(), [[0, 0, 600, 800]]);
+        }
+        for (gap, top) in [(4, 0), (20, 160)] {
+            assert_eq!(
+                detect(&page(gap, top), false).unwrap(),
+                [[0, 0, 450, 800], [450 + gap, top, 600, 800]]
+            );
+        }
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn single_model_hit_requires_confidence_and_page_coverage() {
+        let page = RgbImage::new(600, 800);
+        let hit = |width, height, logit| {
+            model_panels(&page, &[0.5, 0.5, width, height], &[0., logit, 0., 0., 0.])
+        };
+        assert_eq!(hit(0.98, 0.97, 5.), [[0, 0, 600, 800]]);
+        assert!(hit(0.98, 0.97, 1.).is_empty());
+        assert!(hit(0.5, 0.97, 5.).is_empty());
+        assert!(hit(0.98, 0.5, 5.).is_empty());
     }
 
     fn sample() -> RgbImage {
