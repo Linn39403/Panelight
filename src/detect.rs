@@ -2,7 +2,7 @@
 //! in original page pixels.
 #[cfg(feature = "ai")]
 use image::imageops;
-use image::{GenericImageView, GrayImage, Pixel, RgbImage};
+use image::{GrayImage, Pixel, RgbImage};
 #[cfg(feature = "ai")]
 use ort::{session::Session, value::Tensor};
 #[cfg(feature = "ai")]
@@ -15,20 +15,102 @@ pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
     if _use_model {
         let model = crate::asset("model/panels.onnx");
         if model.is_file() {
-            let mut boxes =
-                infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
+            let boxes = infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
             if !boxes.is_empty() {
-                order(&mut boxes, false);
-                return Ok(boxes);
+                return Ok(finish(image, boxes));
             }
         }
     }
-    let mut boxes = gutters(image);
+    Ok(finish(image, gutters(image)))
+}
+
+fn finish(image: &RgbImage, mut boxes: Vec<Rect>) -> Vec<Rect> {
     if boxes.len() < 2 {
-        return Ok(vec![[0, 0, image.width(), image.height()]]);
+        return vec![[0, 0, image.width(), image.height()]];
     }
+    crossing_dialogue(image, &mut boxes);
     order(&mut boxes, false);
-    Ok(boxes)
+    boxes
+}
+
+// A balloon can hide a horizontal gutter between neighboring columns.
+// Look for aligned gaps at the frame edges, where the text rarely reaches.
+fn crossing_dialogue(image: &RgbImage, boxes: &mut Vec<Rect>) {
+    let h = image.height();
+    let margin = h / 40;
+    if margin < 3 {
+        return;
+    }
+    let bright = |x, y| image.get_pixel(x, y).to_luma()[0] >= 245;
+    let mut start = 0;
+    for end in 0..h {
+        if boxes.iter().all(|&[l, _, r, _]| {
+            let strip = ((r - l) / 32).max(1);
+            (l..l + strip).chain(r - strip..r).all(|x| bright(x, end))
+        }) {
+            continue;
+        }
+        let top = start;
+        start = end + 1;
+        if !(3.max(h / 160)..=margin).contains(&(end - top)) || end + h / 6 > h {
+            continue;
+        }
+
+        // Only consider a shared break with lettering between white margins.
+        let above = |&[_, t, _, b]: &Rect| t + h / 6 < top && b + margin >= top;
+        if boxes.iter().filter(|r| above(r)).count() < 2 {
+            continue;
+        }
+        for i in 0..boxes.len() {
+            let [l, _, r, b] = boxes[i];
+            if !above(&boxes[i]) {
+                continue;
+            }
+            let mut ink = 0;
+            let mut paper = 0;
+            for y in top..end {
+                for x in l..r {
+                    let value = image.get_pixel(x, y).to_luma()[0];
+                    ink += u32::from(value < 160);
+                    paper += u32::from(value >= 231);
+                }
+            }
+            let area = (end - top) * (r - l);
+            if ink * 50 < area || paper * 2 < area {
+                continue;
+            }
+            let balloon = |y| {
+                (l..r)
+                    .filter(|&x| bright(x, y))
+                    .nth(((r - l) / 12) as usize)
+                    .is_some()
+            };
+            if !balloon(end + h / 80) {
+                continue;
+            }
+            let Some(y) = (top - h / 12..top).rev().find(|&y| !balloon(y)) else {
+                continue;
+            };
+            if top - y < h / 60 {
+                continue;
+            }
+            // Move both crops together, or recover a missed lower panel.
+            let cut = y - h / 200;
+            if let Some(j) = boxes.iter().position(|&[x, y, u, v]| {
+                x.abs_diff(l) < margin
+                    && u.abs_diff(r) < margin
+                    && y.abs_diff(end) < h / 12
+                    && v > end + margin
+            }) {
+                boxes[j][1] = cut;
+            } else if b > end + h / 6 {
+                boxes.push([l, cut, r, b]);
+            } else {
+                continue;
+            }
+            boxes[i][3] = cut;
+        }
+    }
 }
 
 #[cfg(feature = "ai")]
@@ -202,13 +284,23 @@ fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
         if !dark && axis == 1 {
             let text_like = |&(top, bottom): &(u32, u32)| {
                 let (w, h) = (rect[2] - rect[0], bottom - top);
-                h <= min * 3 / 2
-                    && image
-                        .view(rect[0], top, w, h)
-                        .pixels()
-                        .filter(|(_, _, p)| p[0] < 231)
-                        .nth((w * h / 2) as usize)
-                        .is_none()
+                // A long balloon can exceed the minimum panel height. Only
+                // extend that far when it occupies a small part of this column.
+                if h > min * 2 || (h >= min && h * 4 > rect[3] - rect[1]) {
+                    return false;
+                }
+                let mut ink = 0;
+                for y in top..bottom {
+                    let row = (rect[0]..rect[2])
+                        .filter(|&x| image.get_pixel(x, y)[0] < 231)
+                        .count() as u32;
+                    // A near-solid horizontal line suggests a panel frame.
+                    if row * 10 >= w * 9 {
+                        return false;
+                    }
+                    ink += row;
+                }
+                ink * 5 <= w * h * 3
             };
             spans.dedup_by(|next, prev| {
                 let join = next.0 - prev.1 <= gap * 2 && (text_like(prev) || text_like(next));
@@ -277,25 +369,74 @@ mod tests {
 
     #[test]
     fn dialogue_stays_with_the_panel_across_narrow_line_spacing() {
-        // The text block can fall just below or just above the minimum panel
-        // height. A real two-pixel gutter in the adjacent column must survive.
-        for lines in [4, 5] {
+        // Short and long dialogue should stay attached, while a real two-pixel
+        // gutter in the adjacent column must survive even with a hollow frame.
+        for (lines, stroke, hollow) in [(4, 4, false), (5, 4, true), (9, 5, false)] {
             let page = RgbImage::from_fn(640, 960, |x, y| {
                 let text = (30..280).contains(&x)
                     && (30..30 + lines * 10).contains(&y)
                     && y % 10 < 9
-                    && x % 8 < 4;
+                    && x % 8 < stroke;
                 let left = (10..300).contains(&x) && (31 + lines * 10..930).contains(&y);
-                let right =
-                    (330..620).contains(&x) && (30..930).contains(&y) && !(90..92).contains(&y);
+                let right = (330..620).contains(&x)
+                    && (30..930).contains(&y)
+                    && !(90..92).contains(&y)
+                    && !(hollow && (332..618).contains(&x) && (32..88).contains(&y));
                 Rgb([if text || left || right { 0 } else { 255 }; 3])
             });
             for image in [&page, &image::imageops::flip_vertical(&page)] {
                 let panels = detect(image, false).unwrap();
                 assert_eq!(panels.len(), 3);
                 assert!(panels.contains(&[10, 30, 300, 930]));
+                assert!(panels.iter().any(|p| p[0] == 330 && p[3] - p[1] == 60));
             }
         }
+    }
+
+    #[test]
+    fn speech_across_a_row_keeps_the_whole_balloon_with_the_lower_panel() {
+        // Lettering and balloon outlines interrupt both gutters.
+        let page = RgbImage::from_fn(460, 640, |x, y| {
+            let x = x % 230;
+            let frame =
+                (10..210).contains(&x) && (10..630).contains(&y) && !(380..394).contains(&y);
+            let bubble = (40..180).contains(&x) && (350..425).contains(&y);
+            let text = (65..155).contains(&x) && (360..410).contains(&y) && x % 8 < 3 && y % 9 < 6;
+            let dark = if bubble {
+                text || x == 40 || x == 179
+            } else {
+                frame
+            };
+            Rgb([if dark { 20 } else { 255 }; 3])
+        });
+        let boxes = detect(&page, false).unwrap();
+        assert_eq!(boxes.len(), 4);
+        for i in 0..2 {
+            assert_eq!(boxes[i][0], 10 + i as u32 * 230);
+            assert!(boxes[i][3] <= 350 && boxes[i][3] >= 340);
+            assert_eq!(boxes[i + 2][1], boxes[i][3]);
+            assert_eq!(boxes[i + 2][3], 630);
+        }
+        // The AI path may have already found the four original frames.
+        let frames = vec![
+            [10, 10, 210, 380],
+            [240, 10, 440, 380],
+            [10, 394, 210, 630],
+            [240, 394, 440, 630],
+        ];
+        assert_eq!(finish(&page, frames.clone()), boxes);
+        let mut rtl = boxes.clone();
+        order(&mut rtl, true);
+        assert_eq!(rtl, [boxes[1], boxes[0], boxes[3], boxes[2]]);
+
+        // A clean gutter should keep the original frame edges.
+        let mut clean = page;
+        for y in 380..394 {
+            for x in 0..clean.width() {
+                clean.put_pixel(x, y, Rgb([255; 3]));
+            }
+        }
+        assert_eq!(detect(&clean, false).unwrap(), frames);
     }
 
     #[test]

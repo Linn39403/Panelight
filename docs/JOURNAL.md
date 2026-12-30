@@ -1,5 +1,11 @@
 # Panelight development journal
 
+## Unreleased
+
+- Lite and AI check for dialogue across aligned rows. When a speech balloon covers the gap, guided reading can keep it whole with the panel below.
+
+- Lite keeps longer speech balloons with their artwork when a narrow gap between lines looks like a panel break. It also checks for horizontal frames to preserve short panels.
+
 ## 0.4.0
 
 - The browser demo opens local comic archives and images with **Open comic** or drag and drop. Lite runs on the device and loads only when a reader opens a file. The bundled sample still uses panel coordinates computed at build time.
