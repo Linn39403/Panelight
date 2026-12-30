@@ -143,9 +143,10 @@ fn crossing_dialogue(image: &GrayImage, (width, height): (u32, u32), boxes: &mut
 #[cfg(feature = "ai")]
 fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
     const PLANE: usize = 576 * 576;
-    static SESSION: Mutex<Option<(Session, Vec<f32>)>> = Mutex::new(None);
+    type Cache = (Session, Vec<f32>, [[f32; 256]; 3]);
+    static SESSION: Mutex<Option<Cache>> = Mutex::new(None);
     let mut cache = SESSION.lock().map_err(|_| "Model unavailable")?;
-    let (session, data) = match cache.as_mut() {
+    let (session, data, lut) = match cache.as_mut() {
         Some(session) => session,
         None => cache.insert((
             Session::builder()?
@@ -159,15 +160,17 @@ fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
                 .with_prepacking(false)?
                 .commit_from_file(model)?,
             vec![0.; 3 * PLANE],
+            [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
+                .map(|(mean, std)| std::array::from_fn(|v| (v as f32 / 255.0 - mean) / std)),
         )),
     };
 
     // forkger/manga-panel-rfdetr expects stretched RGB in ImageNet-normalized CHW order.
     let rgb = imageops::resize(image, 576, 576, imageops::Triangle);
     for (i, p) in rgb.pixels().enumerate() {
-        data[i] = (p[0] as f32 / 255.0 - 0.485) / 0.229;
-        data[i + PLANE] = (p[1] as f32 / 255.0 - 0.456) / 0.224;
-        data[i + 2 * PLANE] = (p[2] as f32 / 255.0 - 0.406) / 0.225;
+        data[i] = lut[0][usize::from(p[0])];
+        data[i + PLANE] = lut[1][usize::from(p[1])];
+        data[i + 2 * PLANE] = lut[2][usize::from(p[2])];
     }
     let input = TensorRef::from_array_view(([1, 3, 576, 576], data.as_slice()))?;
     let outputs = session.run(ort::inputs![input])?;

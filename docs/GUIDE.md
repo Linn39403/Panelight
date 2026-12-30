@@ -56,11 +56,12 @@ Underlined keys on buttons show their shortcuts. Press Esc for Full page, T for 
 | Correct individual panels | Press E or click Edit panels. Use Merge with next to fix a mistaken split. |
 | Find the next volume | On the last panel or final full page of an archive or PDF, press N or click Next volume. Check the suggested filename. Press Enter to open or Escape to cancel. |
 | Switch guided and full-page views | G, or double-click a panel |
+| Toggle two-page spread | S or click Spread in full-page view. Uses the prepared next page and respects reading direction. |
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
-| Change reading order | Click the direction at top right |
+| Change reading order | Click the direction at top right. Next volume inherits it for unread books. |
 | Set an exact zoom | Click the percentage between − and +. Enter a whole number from 25 to 800, such as `80` or `125%`. Press Enter to apply or Escape to cancel. |
-| Zoom, pan, reset zoom | Press `+` or `=` to zoom in and `-` to zoom out. The number pad works too. Ctrl+wheel or pinch zooms toward the pointer. Drag to pan. Page turns, panel changes and jumps keep your zoom and recenter the art. Press 0 or click Fit to return to 100%. |
+| Zoom, pan, reset zoom | Press `+` or `=` to zoom in and `-` to zoom out. The number pad works too. Ctrl+wheel or pinch zooms toward the pointer. Drag or use arrow keys to pan when zoomed in. Press 2 for Fit width (aligns to the top). Press 0, 1 or click Fit to return to 100%. |
 | Circular magnifier | Press Z, middle-click the comic or click Lens. Press Escape to close the lens first, including in Focus mode. |
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |

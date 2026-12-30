@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
 mod archive;
 mod book;
 mod bookmarks;
@@ -23,17 +28,27 @@ use std::{path::PathBuf, time::Duration};
 const GOLD: Color32 = Color32::from_rgb(255, 205, 85);
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 8.;
-const BAR: Color32 = Color32::from_rgb(30, 33, 42);
+const BAR: Color32 = Color32::from_rgb(24, 27, 35);
+const LINE: Color32 = Color32::from_rgb(38, 43, 56);
 const INK: Color32 = Color32::from_rgb(16, 18, 24);
 const MUTED: Color32 = Color32::from_rgb(166, 175, 194);
 
 fn asset(name: &str) -> PathBuf {
-    let local = std::env::current_exe().unwrap().with_file_name("assets");
+    let exe = std::env::current_exe().unwrap();
+    let local = exe.with_file_name("assets");
     if local.is_dir() {
-        local.join(name)
-    } else {
-        PathBuf::from("assets").join(name)
+        return local.join(name);
     }
+    // macOS .app bundle: Contents/MacOS/panelight -> Contents/Resources/assets
+    if let Some(resources) = exe
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join("Resources/assets"))
+        && resources.is_dir()
+    {
+        return resources.join(name);
+    }
+    PathBuf::from("assets").join(name)
 }
 
 fn main() -> eframe::Result {
@@ -57,16 +72,21 @@ fn main() -> eframe::Result {
             ctx.global_style_mut(|s| {
                 s.scroll_animation = egui::style::ScrollAnimation::none();
                 s.animation_time = 0.;
-                s.spacing.button_padding = vec2(12., 8.);
-                s.spacing.item_spacing = vec2(9., 8.);
-                s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(47, 52, 65);
+                s.spacing.button_padding = vec2(8., 5.);
+                s.spacing.item_spacing = vec2(6., 6.);
+                s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                s.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+                s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 45, 58);
+                s.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+                s.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 58, 74);
+                s.visuals.widgets.active.bg_stroke = Stroke::NONE;
                 s.visuals.selection.bg_fill = GOLD;
                 s.visuals.selection.stroke.color = INK;
                 s.visuals.override_text_color = Some(Color32::from_gray(238));
                 s.text_styles
-                    .insert(TextStyle::Button, FontId::proportional(15.));
+                    .insert(TextStyle::Button, FontId::proportional(14.));
                 s.text_styles
-                    .insert(TextStyle::Body, FontId::proportional(15.));
+                    .insert(TextStyle::Body, FontId::proportional(14.));
             });
             let mut reader = Reader::new();
             if let Some(path) = std::env::args_os().nth(1) {
@@ -107,12 +127,16 @@ struct Reader {
     settings: settings::Settings,
     panel: usize,
     guided: bool,
+    spread: bool,
     rtl: bool,
     ai: bool,
     zoom: f32,
+    fit_width: bool,
+    align_top: bool,
     zoom_edit: Option<String>,
     lens: lens::Lens,
     pan: Vec2,
+    last_max_pan: Vec2,
     error: Option<String>,
 }
 
@@ -148,12 +172,16 @@ impl Reader {
             settings: settings::Settings::default(),
             panel: 0,
             guided: true,
+            spread: false,
             rtl: false,
             ai: cfg!(feature = "ai") && asset("model/panels.onnx").is_file(),
             zoom: 1.,
+            fit_width: false,
+            align_top: false,
             zoom_edit: None,
             lens: lens::Lens::default(),
             pan: Vec2::ZERO,
+            last_max_pan: Vec2::ZERO,
             error: None,
         }
     }
@@ -324,11 +352,27 @@ impl Reader {
         self.peek_at = None;
         self.zoom_edit = None;
         self.pan = Vec2::ZERO;
+        self.last_max_pan = Vec2::ZERO;
+        self.align_top = self.fit_width;
     }
 
     fn fit(&mut self) {
-        self.recenter();
+        self.fit_width = false;
         self.zoom = 1.;
+        self.recenter();
+    }
+
+    fn set_fit_width(&mut self) {
+        self.fit_width = true;
+        self.zoom = 1.;
+        self.recenter();
+    }
+
+    fn pan_by(&mut self, delta: Vec2) -> bool {
+        let next = (self.pan + delta).clamp(-self.last_max_pan, self.last_max_pan);
+        let moved = next != self.pan;
+        self.pan = next;
+        moved
     }
 
     fn zoom_in(&mut self) {
@@ -357,7 +401,25 @@ impl Reader {
                 return;
             }
         }
-        let index = self.page.wrapping_add_signed(if next { 1 } else { -1 });
+        let step_size = if !self.guided && self.spread { 2 } else { 1 };
+        let index = if next {
+            self.page.saturating_add(step_size)
+        } else {
+            self.page.saturating_sub(step_size)
+        };
+        if index == self.page && !next && self.page == 0 {
+            return;
+        }
+        if next
+            && !self.guided
+            && self.spread
+            && self
+                .book
+                .as_ref()
+                .is_some_and(|book| self.page + 1 < book.len && index >= book.len)
+        {
+            return;
+        }
         self.load(ctx, index, self.guided && !next && !by_page);
     }
 
@@ -535,9 +597,24 @@ impl Reader {
             self.reveal_page = true;
             self.reveal_panel = true;
         }
+        if shortcut(Key::S) && !self.guided {
+            self.spread = !self.spread;
+            self.recenter();
+        }
+        if shortcut(Key::ArrowUp) {
+            if self.last_max_pan.y > 0.5 {
+                self.pan_by(vec2(0., 120.));
+            }
+        } else if shortcut(Key::ArrowDown) && self.last_max_pan.y > 0.5 {
+            self.pan_by(vec2(0., -120.));
+        }
         if shortcut(Key::ArrowRight) {
-            self.step(ctx, !self.rtl, false);
-        } else if shortcut(Key::ArrowLeft) {
+            if self.last_max_pan.x <= 0.5 || !self.pan_by(vec2(-120., 0.)) {
+                self.step(ctx, !self.rtl, false);
+            }
+        } else if shortcut(Key::ArrowLeft)
+            && (self.last_max_pan.x <= 0.5 || !self.pan_by(vec2(120., 0.)))
+        {
             self.step(ctx, self.rtl, false);
         }
         if pressed(Key::PageDown) || pressed(Key::PageUp) {
@@ -551,8 +628,10 @@ impl Reader {
             self.zoom_in();
         } else if shortcut(Key::Minus) {
             self.zoom_out();
-        } else if pressed(Key::Num0) {
+        } else if pressed(Key::Num0) || pressed(Key::Num1) {
             self.fit()
+        } else if pressed(Key::Num2) {
+            self.set_fit_width()
         }
     }
 
@@ -658,9 +737,8 @@ fn thumbnail(
     texture: Option<&TextureHandle>,
     crop: Rect,
 ) -> Response {
-    let (slot, response) = ui.allocate_exact_size(vec2(144., height), Sense::click());
+    let (slot, response) = ui.allocate_exact_size(vec2(128., height), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(slot, 6, INK);
     if let Some(tex) = texture {
         let size = tex.size_vec2();
         let crop = if crop == Rect::ZERO {
@@ -672,19 +750,24 @@ fn thumbnail(
             (crop.min.to_vec2() / size).to_pos2(),
             (crop.max.to_vec2() / size).to_pos2(),
         );
-        let scale = (slot.shrink(5.).size() / crop.size()).min_elem();
+        let scale = (slot.shrink(2.).size() / crop.size()).min_elem();
         painter.image(
             tex.id(),
             Rect::from_center_size(slot.center(), crop.size() * scale),
             uv,
             Color32::WHITE,
         );
+    } else {
+        painter.rect_filled(slot, 4, Color32::from_rgb(20, 23, 30));
     }
     if response.hovered() || selected {
         painter.rect_stroke(
             slot,
-            6,
-            (2., if selected { GOLD } else { MUTED }),
+            4,
+            (
+                if selected { 2. } else { 1. },
+                if selected { GOLD } else { MUTED },
+            ),
             StrokeKind::Inside,
         );
     }
@@ -733,30 +816,48 @@ fn key_label(ui: &Ui, label: &str, active: bool) -> WidgetText {
 }
 
 fn mode(ui: &mut Ui, label: &str, active: bool) -> bool {
-    let mut button = Button::new(key_label(ui, label, active)).corner_radius(7);
+    let mut button = Button::new(key_label(ui, label, active)).corner_radius(6);
     if active {
         button = button.fill(GOLD)
     }
     ui.add(button).clicked()
 }
 
+fn segmented(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    Frame::NONE
+        .fill(INK)
+        .stroke((1., LINE))
+        .corner_radius(7)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                ui.spacing_mut().button_padding = vec2(8., 3.);
+                add_contents(ui);
+            });
+        });
+}
+
 impl Reader {
     fn header(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal_centered(|ui| {
-            let compact = ui.available_width() < 1040. && self.book.is_some();
-            if compact {
-                ui.spacing_mut().button_padding.x = 6.;
-                ui.spacing_mut().item_spacing.x = 6.;
-            }
-            let sep = if compact { "\n" } else { "  " };
             let cmd = if cfg!(target_os = "macos") {
                 "Cmd"
             } else {
                 "Ctrl"
             };
-            let (icon, _) = ui.allocate_exact_size(vec2(28., 24.), Sense::hover());
-            for (x, y, w, h) in [(5., 1., 10., 22.), (18., 1., 10., 10.), (15., 14., 10., 9.)] {
+            let compact = ui.available_width() < 920. && self.book.is_some();
+            if self.book.is_some()
+                && ui
+                    .button("←")
+                    .on_hover_text(format!("Back to recently opened · {cmd}+H"))
+                    .clicked()
+            {
+                self.go_home();
+            }
+            let (icon, _) = ui.allocate_exact_size(vec2(24., 20.), Sense::hover());
+            for (x, y, w, h) in [(4., 1., 8., 18.), (14., 1., 8., 8.), (12., 11., 8., 8.)] {
                 let pts = [
                     (x, y),
                     (x + w, y),
@@ -769,35 +870,40 @@ impl Reader {
                     Stroke::NONE,
                 ));
             }
-            if !compact {
-                ui.label(RichText::new("Panelight").size(21.).strong());
-            }
-            ui.label(
-                RichText::new(if self.ai { "AI" } else { "LITE" })
-                    .color(GOLD)
-                    .size(12.)
-                    .strong(),
-            );
-            ui.add_space(8.);
-            if self.book.is_some()
-                && ui
-                    .button(key_label(ui, &format!("Home{sep}&{cmd}+H"), false))
-                    .on_hover_text("Recently opened")
+            if self.book.is_none() {
+                ui.label(RichText::new("Panelight").size(18.).strong());
+                ui.label(
+                    RichText::new(if self.ai { "AI" } else { "LITE" })
+                        .color(GOLD)
+                        .size(11.)
+                        .strong(),
+                );
+                ui.add_space(10.);
+                if ui
+                    .button("Open file")
+                    .on_hover_text(format!("Open a comic or image · {cmd}+O"))
                     .clicked()
-            {
-                self.go_home();
-            }
-            if ui
-                .button(key_label(ui, &format!("Open file{sep}&{cmd}+O"), false))
-                .clicked()
-            {
-                self.pick(&ctx, false)
-            }
-            if ui
-                .button(key_label(ui, &format!("Folder{sep}&{cmd}+Shift+O"), false))
-                .clicked()
-            {
-                self.pick(&ctx, true)
+                {
+                    self.pick(&ctx, false);
+                }
+                if ui
+                    .button("Folder")
+                    .on_hover_text(format!("Open an image folder · {cmd}+Shift+O"))
+                    .clicked()
+                {
+                    self.pick(&ctx, true);
+                }
+            } else if !compact {
+                ui.add(
+                    Label::new(RichText::new(&self.title).strong().color(Color32::WHITE))
+                        .truncate(),
+                );
+                ui.label(
+                    RichText::new(if self.ai { "AI" } else { "LITE" })
+                        .color(GOLD)
+                        .size(11.)
+                        .strong(),
+                );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Err(e) = self.settings.ui(ui) {
@@ -806,13 +912,65 @@ impl Reader {
                 if self.book.is_none() {
                     return;
                 }
+                let more = ui
+                    .button("⋯")
+                    .on_hover_text("Open file, folder & actions")
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                Popup::from_toggle_button_response(&more)
+                    .align(RectAlign::BOTTOM_END)
+                    .gap(6.)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(170.);
+                        if ui
+                            .button(format!("Open file…   {cmd}+O"))
+                            .on_hover_text("Open a comic archive, PDF or image")
+                            .clicked()
+                        {
+                            self.pick(&ctx, false);
+                            ui.close();
+                        }
+                        if ui
+                            .button(format!("Open folder…   {cmd}+Shift+O"))
+                            .on_hover_text("Open a folder of comic images")
+                            .clicked()
+                        {
+                            self.pick(&ctx, true);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if !self.current.panels.is_empty()
+                            && ui
+                                .button("Edit panels   E")
+                                .on_hover_text("Split, merge or reorder panels")
+                                .clicked()
+                        {
+                            self.begin_edit();
+                            ui.close();
+                        }
+                        if ui
+                            .button(format!("Bookmarks   {cmd}+B"))
+                            .on_hover_text("Show saved bookmarks")
+                            .clicked()
+                        {
+                            self.open_bookmarks();
+                            ui.close();
+                        }
+                    });
                 if ui
-                    .button(if self.rtl {
-                        "Right to left"
+                    .button("Focus")
+                    .on_hover_text("Hide controls · F\nEsc or right-click to return")
+                    .clicked()
+                {
+                    self.toggle_focus();
+                }
+                if ui
+                    .button(if self.rtl { "RTL" } else { "LTR" })
+                    .on_hover_text(if self.rtl {
+                        "Right-to-left reading order · click to switch to LTR"
                     } else {
-                        "Left to right"
+                        "Left-to-right reading order · click to switch to RTL"
                     })
-                    .on_hover_text("Switch reading order")
                     .clicked()
                 {
                     self.rtl = !self.rtl;
@@ -820,58 +978,123 @@ impl Reader {
                     self.panel = 0;
                     self.recenter();
                 }
-                ui.add_space(4.);
-                if mode(ui, "&Guided", self.guided) {
-                    self.select(self.panel);
-                }
-                if mode(ui, &format!("Full page{sep}&Esc"), !self.guided) {
-                    self.guided = false;
-                    self.recenter();
-                }
-                if ui
-                    .button(key_label(ui, "&Focus", false))
-                    .on_hover_text("Hide controls · F\nEsc or right-click to return")
-                    .clicked()
-                {
-                    self.toggle_focus();
-                }
-                ui.add_space(14.);
-                ui.add(Label::new(RichText::new(&self.title).color(MUTED)).truncate());
+                segmented(ui, |ui| {
+                    let full_clicked = ui
+                        .add(
+                            Button::new(RichText::new("Page").color(if !self.guided {
+                                INK
+                            } else {
+                                MUTED
+                            }))
+                            .fill(if !self.guided {
+                                GOLD
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .corner_radius(5),
+                        )
+                        .on_hover_text("Full page view · Esc or G")
+                        .clicked();
+                    let guided_clicked = ui
+                        .add(
+                            Button::new(RichText::new("Guided").color(if self.guided {
+                                INK
+                            } else {
+                                MUTED
+                            }))
+                            .fill(if self.guided {
+                                GOLD
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .corner_radius(5),
+                        )
+                        .on_hover_text("Guided panel view · G or double-click a panel")
+                        .clicked();
+                    if full_clicked {
+                        self.guided = false;
+                        self.recenter();
+                    }
+                    if guided_clicked {
+                        self.select(self.panel);
+                    }
+                });
             });
         });
     }
 
     fn strip(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding.x = 10.;
-            if mode(ui, "&Panels", !self.pages_tab) {
+        segmented(ui, |ui| {
+            let panels_clicked = ui
+                .add(
+                    Button::new(RichText::new("Panels").color(if !self.pages_tab {
+                        INK
+                    } else {
+                        MUTED
+                    }))
+                    .fill(if !self.pages_tab {
+                        GOLD
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .corner_radius(5),
+                )
+                .on_hover_text("Show detected panels · P")
+                .clicked();
+            let pages_clicked = ui
+                .add(
+                    Button::new(RichText::new("Pages").color(if self.pages_tab {
+                        INK
+                    } else {
+                        MUTED
+                    }))
+                    .fill(if self.pages_tab {
+                        GOLD
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .corner_radius(5),
+                )
+                .on_hover_text("Show page thumbnails · P")
+                .clicked();
+            if panels_clicked {
                 self.pages_tab = false;
                 self.reveal_panel = true;
             }
-            if mode(ui, "&Pages", self.pages_tab) {
+            if pages_clicked {
                 self.pages_tab = true;
                 self.reveal_page = true;
             }
-        })
-        .response
-        .on_hover_text("Switch sidebar · P");
-        self.bookmark_controls(ui);
+        });
+        ui.horizontal(|ui| {
+            self.bookmark_controls(ui);
+            if !self.pages_tab
+                && self.filmstrip.is_none()
+                && !self.current.panels.is_empty()
+                && ui
+                    .add_sized([34., 26.], Button::new("Edit"))
+                    .on_hover_text("Split, merge or reorder panels · E")
+                    .clicked()
+            {
+                self.begin_edit();
+            }
+        });
         if self.at_end() && self.filmstrip.is_none() {
             self.volume_controls(ui);
         }
         if self.before_jump.is_some()
             && self.filmstrip.is_none()
             && ui
-                .add_sized([144., 32.], Button::new("Back to reading"))
+                .add_sized([128., 28.], Button::new("↩ Back to reading"))
                 .on_hover_text("Return to the view before your last jump · Backspace")
                 .clicked()
         {
             self.return_to_view(ui.ctx());
         }
-        ui.add_space(6.);
+        ui.add_space(4.);
         if self.pages_tab {
             let Some(book) = &mut self.book else { return };
-            let height = 154.;
+            let height = 148.;
             let mut area = ScrollArea::vertical().id_salt("pages");
             if std::mem::take(&mut self.reveal_page) {
                 let top = self.page as f32 * (height + ui.spacing().item_spacing.y);
@@ -884,7 +1107,8 @@ impl Reader {
                 for i in rows {
                     let preview = cache.get(&i);
                     let texture = preview.and_then(Option::as_ref);
-                    let response = thumbnail(ui, height, i, i == self.page, texture, Rect::ZERO);
+                    let response = thumbnail(ui, height, i, i == self.page, texture, Rect::ZERO)
+                        .on_hover_text(format!("Go to page {}", i + 1));
                     if response.clicked() {
                         target = Some(i);
                     }
@@ -907,18 +1131,6 @@ impl Reader {
             }
             return;
         }
-        if self.filmstrip.is_none()
-            && !self.current.panels.is_empty()
-            && ui
-                .add_sized(
-                    [144., 32.],
-                    Button::new(key_label(ui, "&Edit panels", false)),
-                )
-                .on_hover_text("Split, merge or reorder panels · E")
-                .clicked()
-        {
-            self.begin_edit();
-        }
         let Some(texture) = &self.current.texture else {
             return;
         };
@@ -926,7 +1138,8 @@ impl Reader {
         ScrollArea::vertical().id_salt("panels").show(ui, |ui| {
             for (i, &panel) in self.current.panels.iter().enumerate() {
                 let selected = self.guided && i == self.panel;
-                let response = thumbnail(ui, 94., i, selected, Some(texture), rect(panel));
+                let response = thumbnail(ui, 88., i, selected, Some(texture), rect(panel))
+                    .on_hover_text(format!("Panel {}", i + 1));
                 if response.clicked() {
                     target = Some(i)
                 }
@@ -1031,12 +1244,8 @@ impl Reader {
         let count = self.book.as_ref().map_or(0, |book| book.len);
         let p = (self.page + 1).min(count);
         ui.horizontal_centered(|ui| {
-            if ui.available_width() < 860. {
-                ui.spacing_mut().button_padding.x = 7.;
-                ui.spacing_mut().item_spacing.x = 5.;
-            }
             if ui
-                .add_enabled(p > 1, Button::new("<"))
+                .add_enabled(p > 1, Button::new("‹"))
                 .on_hover_text("Previous page · PgUp")
                 .clicked()
             {
@@ -1044,13 +1253,17 @@ impl Reader {
             }
             self.page_counter(ui, p, count);
             if ui
-                .add_enabled(p < count, Button::new(">"))
+                .add_enabled(p < count, Button::new("›"))
                 .on_hover_text("Next page · PgDn")
                 .clicked()
             {
                 self.step(&ctx, true, true)
             }
-            if mode(ui, "Preview  &T", self.filmstrip.is_some()) {
+            if ui
+                .add(Button::new("Preview").selected(self.filmstrip.is_some()))
+                .on_hover_text("Browse page strip · T")
+                .clicked()
+            {
                 self.toggle_strip();
             }
             let n = self.current.panels.len();
@@ -1058,37 +1271,46 @@ impl Reader {
             ui.add_space((ui.max_rect().center().x - ui.cursor().min.x - 103.).max(0.));
             if self.guided && n > 0 {
                 if ui
-                    .add_enabled(current > 1 || p > 1, Button::new("Prev"))
+                    .add_enabled(current > 1 || p > 1, Button::new("‹"))
                     .on_hover_text(if self.rtl {
-                        "Right arrow"
+                        "Previous panel · Right arrow"
                     } else {
-                        "Left arrow"
+                        "Previous panel · Left arrow"
                     })
                     .clicked()
                 {
                     self.step(&ctx, false, false)
                 }
                 ui.label(
-                    RichText::new(format!("Panel {current} / {n}"))
+                    RichText::new(format!("{current} / {n}"))
                         .color(GOLD)
                         .strong(),
-                );
+                )
+                .on_hover_text(format!("Panel {current} of {n}"));
                 if ui
-                    .add_enabled(current < n || p < count, Button::new("Next"))
+                    .add_enabled(current < n || p < count, Button::new("›"))
                     .on_hover_text(if self.rtl {
-                        "Left arrow or tap Space · Hold Space to peek"
+                        "Next panel · Left arrow or tap Space · Hold Space to peek"
                     } else {
-                        "Right arrow or tap Space · Hold Space to peek"
+                        "Next panel · Right arrow or tap Space · Hold Space to peek"
                     })
                     .clicked()
                 {
                     self.step(&ctx, true, false)
                 }
+            } else if !self.guided
+                && ui
+                    .add(Button::new("Spread").selected(self.spread))
+                    .on_hover_text("Two-page spread · S")
+                    .clicked()
+            {
+                self.spread = !self.spread;
+                self.recenter();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button(key_label(ui, "Fit &0", false))
-                    .on_hover_text("Reset zoom · 0")
+                    .button("Fit")
+                    .on_hover_text("Fit to view · 0 or 1\nFit width · 2")
                     .clicked()
                 {
                     self.fit()
@@ -1192,12 +1414,33 @@ impl Reader {
             self.pan += (at - view.center() - self.pan) * (1. - zoom / self.zoom);
             self.zoom = zoom;
         }
-        let scale = (view.shrink(24.).size() / focus.size()).min_elem() * self.zoom;
-        let max_pan = (focus.size() * scale - view.shrink(24.).size()).max(Vec2::ZERO) * 0.5;
+        let spread_tex = (!self.guided && self.spread)
+            .then_some(self.ahead.texture.as_ref())
+            .flatten();
+        let spread_gap = 4.;
+        let content_size = if let Some(next_tex) = spread_tex {
+            let ns = next_tex.size_vec2();
+            vec2(size.x + ns.x * (size.y / ns.y), size.y)
+        } else {
+            focus.size()
+        };
+        let inner = view.shrink(24.).size();
+        let base_scale = if self.fit_width {
+            inner.x / content_size.x
+        } else {
+            (inner / content_size).min_elem()
+        };
+        let scale = base_scale * self.zoom;
+        let max_pan = (content_size * scale - inner).max(Vec2::ZERO) * 0.5;
+        self.last_max_pan = max_pan;
+        if std::mem::take(&mut self.align_top) && self.fit_width {
+            self.pan.y = max_pan.y;
+        }
         self.pan = self.pan.clamp(-max_pan, max_pan);
-        let dest = egui::Rect::from_center_size(view.center() + self.pan, focus.size() * scale);
+        let dest = egui::Rect::from_center_size(view.center() + self.pan, content_size * scale);
         let lens_at = response.hover_pos().filter(|p| {
-            self.lens.enabled
+            spread_tex.is_none()
+                && self.lens.enabled
                 && dest.contains(*p)
                 && !self.bookmarks_open
                 && self.filmstrip.is_none()
@@ -1206,8 +1449,9 @@ impl Reader {
         });
         // Keep panel coordinates and UVs on the base page when finer pixels arrive.
         let pixels = scale * ui.ctx().pixels_per_point();
-        let needs_detail = ((focus != page || self.zoom > 1.) && pixels > 1.)
-            || (lens_at.is_some() && pixels * self.lens.zoom > 1.);
+        let needs_detail = spread_tex.is_none()
+            && (((focus != page || self.zoom > 1.) && pixels > 1.)
+                || (lens_at.is_some() && pixels * self.lens.zoom > 1.));
         if !needs_detail {
             // Crossing the margin with the lens should not decode the same page again.
             if !self.lens.enabled {
@@ -1224,9 +1468,37 @@ impl Reader {
             (focus.min.to_vec2() / size).to_pos2(),
             (focus.max.to_vec2() / size).to_pos2(),
         );
-        ui.painter().image(id, dest, uv, Color32::WHITE);
-        if let Some(at) = lens_at {
-            self.lens.paint(ui, at, id, dest, uv);
+        if let Some(next_tex) = spread_tex {
+            let full_uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+            let cur_w = size.x * scale;
+            let next_w = dest.width() - cur_w;
+            let (left_rect, right_rect) = (
+                Rect::from_min_size(
+                    dest.min - vec2(spread_gap * 0.5, 0.),
+                    vec2(if self.rtl { next_w } else { cur_w }, dest.height()),
+                ),
+                Rect::from_min_size(
+                    pos2(
+                        dest.min.x + if self.rtl { next_w } else { cur_w } + spread_gap * 0.5,
+                        dest.min.y,
+                    ),
+                    vec2(if self.rtl { cur_w } else { next_w }, dest.height()),
+                ),
+            );
+            let (left_id, right_id) = if self.rtl {
+                (next_tex.id(), id)
+            } else {
+                (id, next_tex.id())
+            };
+            ui.painter()
+                .image(left_id, left_rect, full_uv, Color32::WHITE);
+            ui.painter()
+                .image(right_id, right_rect, full_uv, Color32::WHITE);
+        } else {
+            ui.painter().image(id, dest, uv, Color32::WHITE);
+            if let Some(at) = lens_at {
+                self.lens.paint(ui, at, id, dest, uv);
+            }
         }
         if response.double_clicked() {
             if self.guided {
@@ -1256,11 +1528,15 @@ impl eframe::App for Reader {
             self.edit_panels(ui);
             return;
         }
-        let bar = Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(18, 0));
         if !self.focus_mode {
             Panel::top("header")
-                .exact_size(62.)
-                .frame(bar)
+                .exact_size(44.)
+                .frame(
+                    Frame::NONE
+                        .fill(BAR)
+                        .stroke((1., LINE))
+                        .inner_margin(Margin::symmetric(14, 0)),
+                )
                 .show(ui, |ui| self.header(ui));
         }
         if let Some(e) = self.error.clone() {
@@ -1286,8 +1562,13 @@ impl eframe::App for Reader {
         }
         if !self.focus_mode {
             Panel::bottom("footer")
-                .exact_size(62.)
-                .frame(bar)
+                .exact_size(40.)
+                .frame(
+                    Frame::NONE
+                        .fill(BAR)
+                        .stroke((1., LINE))
+                        .inner_margin(Margin::symmetric(14, 0)),
+                )
                 .show(ui, |ui| self.footer(ui));
         }
         if self.filmstrip.is_some() {
@@ -1295,11 +1576,12 @@ impl eframe::App for Reader {
         }
         if !self.focus_mode {
             Panel::left("panels")
-                .exact_size(176.)
+                .exact_size(152.)
                 .frame(
                     Frame::NONE
-                        .fill(Color32::from_rgb(24, 27, 35))
-                        .inner_margin(16),
+                        .fill(Color32::from_rgb(20, 23, 30))
+                        .stroke((1., LINE))
+                        .inner_margin(12),
                 )
                 .show(ui, |ui| self.strip(ui));
         }
@@ -1311,6 +1593,26 @@ impl eframe::App for Reader {
         }
         if self.volume.visible {
             self.volume_prompt(ui.ctx());
+        }
+        if self.focus_mode
+            && self.filmstrip.is_none()
+            && let Some(book) = &self.book
+            && book.len > 0
+        {
+            let frac = if self.guided && !self.current.panels.is_empty() {
+                (self.panel + 1) as f32 / self.current.panels.len() as f32
+            } else {
+                1.
+            };
+            let progress = ((self.page as f32 + frac) / book.len as f32).clamp(0., 1.);
+            let screen = ui.ctx().content_rect();
+            let bar = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 3.), screen.max);
+            let painter = ui
+                .ctx()
+                .layer_painter(LayerId::new(Order::Foreground, Id::new("focus-progress")));
+            painter.rect_filled(bar, 0, BAR.gamma_multiply(0.5));
+            let fill = Rect::from_min_size(bar.min, vec2(bar.width() * progress, bar.height()));
+            painter.rect_filled(fill, 0, GOLD.gamma_multiply(0.75));
         }
         if self.focus_mode
             && let Some((message, until)) = self.notice

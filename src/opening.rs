@@ -12,6 +12,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Opening {
     pub target: Option<PathBuf>,
+    default_rtl: bool,
     job: Option<Job>,
 }
 
@@ -33,7 +34,13 @@ struct Prepared {
 }
 
 impl Prepared {
-    fn read(ctx: Context, path: &Path, ai: bool, cancelled: &AtomicBool) -> Result<Self, String> {
+    fn read(
+        ctx: Context,
+        path: &Path,
+        ai: bool,
+        default_rtl: bool,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
         let book = Book::open(path)?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("Opening cancelled".into());
@@ -51,7 +58,7 @@ impl Prepared {
         let mut position = progress.read().unwrap_or(Position {
             page: 0,
             panel: 0,
-            rtl: false,
+            rtl: default_rtl,
             guided: true,
         });
         position.page = position.page.min(book.len() - 1);
@@ -107,13 +114,14 @@ impl Opening {
             }
         }
         let path = self.target.clone()?;
+        let default_rtl = self.default_rtl;
         let ctx = ctx.clone();
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         self.job = Some(Job { cancelled, result });
         std::thread::spawn(move || {
-            let prepared = Prepared::read(ctx.clone(), &path, ai, &flag);
+            let prepared = Prepared::read(ctx.clone(), &path, ai, default_rtl, &flag);
             let _ = send.send(prepared);
             ctx.request_repaint();
         });
@@ -123,8 +131,13 @@ impl Opening {
 
 impl Reader {
     pub(super) fn open(&mut self, ctx: &Context, path: PathBuf) {
+        self.open_with_rtl(ctx, path, false);
+    }
+
+    pub(super) fn open_with_rtl(&mut self, ctx: &Context, path: PathBuf, default_rtl: bool) {
         self.opening.cancel();
         self.opening.target = Some(path);
+        self.opening.default_rtl = default_rtl;
         self.peek_at = None;
         self.error = None;
         ctx.request_repaint();

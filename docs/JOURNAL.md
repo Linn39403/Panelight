@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Fit width (`2`, aligned to the top) with `0`/`1` to reset, arrow-key panning when zoomed in, a subtle reading progress bar in Focus mode, two-page spread mode (`S` in full-page view), RTL inheritance when opening the Next volume, and an ImageNet normalization lookup table for AI detection.
 - Desktop Lite and AI now accept `+`, `=` and `-` for zoom, matching the web reader. The keyboard and toolbar use the same zoom steps and limits.
 - Page turns and thumbnails can decode in parallel. ZIP and tar readers reserve up to 4 MiB for each entry before reading it. Transparent pages are composited onto white in place before resizing.
 - Lite and AI check for overlapping dialogue on a grayscale preview. Web Lite skips the intermediate RGB copy, and AI reuses its model input buffer.

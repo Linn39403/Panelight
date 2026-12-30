@@ -76,57 +76,48 @@ impl Reader {
     pub(super) fn bookmark_controls(&mut self, ui: &mut Ui) {
         let position = self.position();
         let active = position.is_some_and(|p| self.marked(p));
-        ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding.x = 7.;
-            let label = if active {
-                "Remove bookmark"
-            } else {
-                "Add bookmark"
-            };
-            let response = ui
-                .add_enabled(
-                    position.is_some(),
-                    Button::new("")
-                        .right_text(RichText::new("B").underline())
-                        .min_size(vec2(46., 32.)),
-                )
-                .on_hover_text(format!("{label} · B"));
-            response
-                .widget_info(|| WidgetInfo::labeled(WidgetType::Button, position.is_some(), label));
-            let c = response.rect.center() - vec2(9., 0.);
-            let points =
-                [(-6., -8.), (6., -8.), (6., 8.), (0., 4.), (-6., 8.)].map(|(x, y)| c + vec2(x, y));
-            let color = if active {
-                GOLD
-            } else if position.is_some() {
-                Color32::WHITE
-            } else {
-                MUTED
-            };
-            if active {
-                for indices in [[0, 1, 3], [1, 2, 3], [3, 4, 0]] {
-                    ui.painter().add(Shape::convex_polygon(
-                        indices.map(|i| points[i]).to_vec(),
-                        color,
-                        Stroke::NONE,
-                    ));
-                }
+        let label = if active {
+            "Remove bookmark"
+        } else {
+            "Add bookmark"
+        };
+        let response = ui
+            .add_enabled(position.is_some(), Button::new("").min_size(vec2(28., 26.)))
+            .on_hover_text(format!("{label} · B"));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, position.is_some(), label));
+        let c = response.rect.center();
+        let points =
+            [(-5., -6.), (5., -6.), (5., 6.), (0., 3.), (-5., 6.)].map(|(x, y)| c + vec2(x, y));
+        let color = if active {
+            GOLD
+        } else if position.is_some() {
+            Color32::WHITE
+        } else {
+            MUTED
+        };
+        if active {
+            for indices in [[0, 1, 3], [1, 2, 3], [3, 4, 0]] {
+                ui.painter().add(Shape::convex_polygon(
+                    indices.map(|i| points[i]).to_vec(),
+                    color,
+                    Stroke::NONE,
+                ));
             }
-            ui.painter()
-                .add(Shape::closed_line(points.to_vec(), (1.7, color)));
-            if response.clicked()
-                && let Some(p) = position
-            {
-                self.toggle_bookmark(ui.ctx(), p);
-            }
-            if ui
-                .add_sized([89., 32.], Button::new("Bookmarks"))
-                .on_hover_text("Show bookmarks · Ctrl+B")
-                .clicked()
-            {
-                self.open_bookmarks();
-            }
-        });
+        }
+        ui.painter()
+            .add(Shape::closed_line(points.to_vec(), (1.5, color)));
+        if response.clicked()
+            && let Some(p) = position
+        {
+            self.toggle_bookmark(ui.ctx(), p);
+        }
+        if ui
+            .add_sized([28., 26.], Button::new("≡"))
+            .on_hover_text("Show bookmarks · Ctrl+B")
+            .clicked()
+        {
+            self.open_bookmarks();
+        }
     }
 
     pub(super) fn bookmark_list(&mut self, ctx: &Context) {

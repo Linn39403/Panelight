@@ -39,6 +39,43 @@ if [[ $platform == Windows-x64 ]]; then
     cp "$release/panelight.exe" "$out/"
     # Windows ships bsdtar with ZIP support.
     /c/Windows/System32/tar.exe -a -cf "dist/$name.zip" -C "$(cygpath -w "$stage")" "$name"
+elif [[ $platform == macOS-arm64 ]]; then
+    # Build a proper double-clickable .app bundle.
+    app="$out/Panelight $edition.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    mv "$out/assets" "$app/Contents/Resources/assets"
+    cp "$release/panelight" "$app/Contents/MacOS/panelight"
+    chmod +x "$app/Contents/MacOS/panelight"
+    for lib in "$out"/*.dylib; do
+        if [[ -f $lib ]]; then mv "$lib" "$app/Contents/MacOS/"; fi
+    done
+    version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+    id_edition=$(printf '%s' "$edition" | tr '[:upper:]' '[:lower:]')
+    cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Panelight $edition</string>
+    <key>CFBundleDisplayName</key>
+    <string>Panelight $edition</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.linn39403.panelight.$id_edition</string>
+    <key>CFBundleVersion</key>
+    <string>${version:-0.4.0}</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${version:-0.4.0}</string>
+    <key>CFBundleExecutable</key>
+    <string>panelight</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+    tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
 else
     cp "$release/panelight" "$out/"
     tar -czf "dist/$name.tar.gz" -C "$stage" "$name"

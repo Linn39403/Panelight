@@ -508,3 +508,130 @@ fn pointer_zoom_preserves_the_target_and_respects_limits() {
     assert!(reader.zoom > 1.);
     assert!(((offset - reader.pan) / reader.zoom - offset).length() < 0.001);
 }
+
+#[test]
+fn fit_width_aligns_top_and_resets_with_0_or_1() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.guided = false;
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 800)));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
+    let frame = |reader: &mut Reader, key: Option<Key>| {
+        let mut input = RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        if let Some(key) = key {
+            input.events.push(Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        ctx.run_ui(input, |ui| {
+            reader.keys(ui.ctx());
+            reader.canvas(ui);
+        })
+        .drop_without_applying_deltas();
+    };
+    frame(&mut reader, Some(Key::Num2));
+    assert!(reader.fit_width);
+    assert!(reader.last_max_pan.y > 0.);
+    assert_eq!(reader.pan.y, reader.last_max_pan.y);
+    frame(&mut reader, Some(Key::Num1));
+    assert!(!reader.fit_width);
+    assert_eq!(reader.pan, Vec2::ZERO);
+    frame(&mut reader, Some(Key::Num2));
+    assert!(reader.fit_width);
+    frame(&mut reader, Some(Key::Num0));
+    assert!(!reader.fit_width);
+}
+
+#[test]
+fn arrow_keys_pan_when_zoomed_before_stepping() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.guided = false;
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(400, 400)));
+    reader.zoom = 3.;
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let press = |reader: &mut Reader, key: Option<Key>| {
+        let mut input = RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        if let Some(key) = key {
+            input.events.push(Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        ctx.run_ui(input, |ui| {
+            reader.keys(ui.ctx());
+            reader.canvas(ui);
+        })
+        .drop_without_applying_deltas();
+    };
+    press(&mut reader, None);
+    press(&mut reader, Some(Key::ArrowDown));
+    assert!(reader.pan.y < 0.);
+    press(&mut reader, Some(Key::ArrowUp));
+    assert_eq!(reader.pan.y, 0.);
+    press(&mut reader, Some(Key::ArrowRight));
+    assert_eq!(reader.page, 0);
+    assert!(reader.pan.x < 0.);
+    // Pan past the edge, then one more Right turns the page.
+    for _ in 0..8 {
+        if reader.page > 0 {
+            break;
+        }
+        press(&mut reader, Some(Key::ArrowRight));
+    }
+    assert_eq!(reader.page, 1);
+}
+
+#[test]
+fn spread_mode_toggles_in_full_page_and_steps_by_two() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    let press_s = |reader: &mut Reader| {
+        let mut input = RawInput::default();
+        input.events.push(Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+            .drop_without_applying_deltas();
+    };
+    // Ignored in Guided mode.
+    press_s(&mut reader);
+    assert!(!reader.spread);
+    // Works in Full page mode.
+    reader.guided = false;
+    press_s(&mut reader);
+    assert!(reader.spread);
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 300)));
+    reader.ahead.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 300)));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+    ctx.run_ui(
+        RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| reader.canvas(ui),
+    )
+    .drop_without_applying_deltas();
+    // Fixture has 2 pages, so stepping forward from a full spread stays on page 0.
+    reader.step(&ctx, true, true);
+    assert_eq!(reader.page, 0);
+    press_s(&mut reader);
+    assert!(!reader.spread);
+}

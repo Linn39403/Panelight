@@ -149,7 +149,7 @@ impl Reader {
             && let Some(path) = volume.next.take()
         {
             volume.visible = false;
-            self.open(ctx, path);
+            self.open_with_rtl(ctx, path, self.rtl);
         }
     }
 }

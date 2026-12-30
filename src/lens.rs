@@ -47,8 +47,8 @@ impl Lens {
     }
 
     pub fn button(&self, ui: &mut Ui) -> bool {
-        let label = crate::key_label(ui, "Lens &Z", self.enabled);
-        let response = ui.add(Button::new(label).selected(self.enabled).corner_radius(7))
+        let response = ui
+            .add(Button::new("Lens").selected(self.enabled).corner_radius(6))
             .on_hover_text("Magnifier · Z or middle-click\nWheel to resize · Shift + wheel to zoom\n/ to reset · Esc to close");
         response.clicked()
     }
