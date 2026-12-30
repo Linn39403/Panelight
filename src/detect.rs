@@ -316,9 +316,11 @@ fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
         if !dark && axis == 1 {
             let text_like = |&(top, bottom): &(u32, u32)| {
                 let (w, h) = (rect[2] - rect[0], bottom - top);
-                // A long balloon can exceed the minimum panel height. Only
-                // extend that far when it occupies a small part of this column.
-                if h > min * 2 || (h >= min && h * 4 > rect[3] - rect[1]) {
+                // Accumulated dialogue can fill much of a short panel. Require
+                // sparser ink past a quarter of the column to protect short art.
+                let height = rect[3] - rect[1];
+                let long = h >= min && h * 4 > height;
+                if h > min * 2 || (long && h * 2 > height) {
                     return false;
                 }
                 let mut ink = 0;
@@ -332,7 +334,11 @@ fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
                     }
                     ink += row;
                 }
-                ink * 5 <= w * h * 3
+                if long {
+                    ink * 2 <= w * h
+                } else {
+                    ink * 5 <= w * h * 3
+                }
             };
             spans.dedup_by(|next, prev| {
                 let join = next.0 - prev.1 <= gap * 2 && (text_like(prev) || text_like(next));
@@ -423,6 +429,25 @@ mod tests {
                 assert!(panels.iter().any(|p| p[0] == 330 && p[3] - p[1] == 60));
             }
         }
+    }
+
+    #[test]
+    fn tall_dialogue_in_a_short_row_stays_with_its_art() {
+        // Seven lines fill nearly a third of the left panel. The same two-pixel
+        // gap on the right separates a denser, borderless panel from the next.
+        let page = RgbImage::from_fn(700, 960, |x, y| {
+            let text = (25..155).contains(&x) && (10..80).contains(&y) && y % 10 < 8 && x % 2 == 0;
+            let panel = (10..170).contains(&x) && (80..240).contains(&y)
+                || (190..350).contains(&x) && (90..240).contains(&y);
+            let inset = (225..315).contains(&x) && (10..88).contains(&y);
+            let ink = text || panel || inset || y >= 260;
+            Rgb([if ink { 0 } else { 255 }; 3])
+        });
+        let panels = detect(&page, false).unwrap();
+        assert_eq!(panels.len(), 4, "{panels:?}");
+        assert!(panels.contains(&[10, 10, 170, 240]), "{panels:?}");
+        assert!(panels.contains(&[225, 10, 315, 88]));
+        assert!(panels.contains(&[190, 90, 350, 240]));
     }
 
     #[test]

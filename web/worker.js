@@ -1,4 +1,4 @@
-import init, { Comic, panels, rtlPanels } from "./lite.js?v=7";
+import init, { Comic, panels, rtlPanels } from "./lite.js?v=8";
 
 let file, files, book, pdf, total, current, ahead;
 const reader = new FileReaderSync();
@@ -79,7 +79,7 @@ async function handle(data) {
   let number = data.number ?? 1;
   try {
     if (data.file || data.files) {
-      await init({module_or_path:new URL("./lite_bg.wasm?v=7", import.meta.url)});
+      await init({module_or_path:new URL("./lite_bg.wasm?v=8", import.meta.url)});
       file = data.file;
       files = data.files;
       if (file) {

@@ -266,7 +266,7 @@ function openComic(input, next = []) {
   previews.close();
   const id = library.key(input), state = initial(id);
   const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
-  const worker = new Worker("worker.js?v=7",{type:"module"});
+  const worker = new Worker("worker.js?v=8",{type:"module"});
   read({worker,id,name,next},state.number || 1,state,input);
 }
 function openFiles(list, folder = false) {
