@@ -3,7 +3,7 @@ use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use std::{
     collections::HashMap,
     ops::Range,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,7 +53,7 @@ pub struct OpenBook {
 impl OpenBook {
     pub fn new(book: Book, ctx: Context, ai: bool) -> Self {
         let len = book.len();
-        let source = Arc::new(Mutex::new(book));
+        let source = Arc::new(book);
         let (load, tasks) = mpsc::channel();
         let (publish, pages) = mpsc::channel();
         let worker = source.clone();
@@ -61,12 +61,13 @@ impl OpenBook {
         let detail_limit = ctx.input(|i| i.max_texture_side.min(4096) as u32);
         let base_limit = detail_limit.min(2048);
         std::thread::spawn(move || {
+            let mut reader = worker.reader();
             for (index, resolution) in tasks {
                 let limit = match resolution {
                     Resolution::Base => base_limit,
                     Resolution::Detail => detail_limit,
                 };
-                let decoded = worker.lock().unwrap().page_limited(index, limit);
+                let decoded = reader.page_limited(index, limit);
                 let mut page = Page::default();
                 match decoded {
                     Ok((image, _)) if resolution == Resolution::Detail => {
@@ -103,7 +104,7 @@ impl OpenBook {
         let (done, results) = mpsc::channel();
         std::thread::spawn(move || {
             for page in jobs {
-                let thumbnail = source.lock().unwrap().thumbnail(page);
+                let thumbnail = source.reader().thumbnail(page);
                 let handle = thumbnail.ok().map(|image| texture(&ctx, &image));
                 if done.send((page, handle)).is_err() {
                     break;

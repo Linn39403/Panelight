@@ -4,9 +4,12 @@
 
 #[path = "../../src/archive.rs"]
 mod archive;
+// Native workspace checks also compile the desktop RGB entry point.
+#[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
 #[path = "../../src/detect.rs"]
 mod detect;
 
+use image::{GrayImage, Pixel, Rgba};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use wasm_bindgen::prelude::*;
@@ -92,11 +95,11 @@ pub fn panels(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u32>, String> 
     {
         return Err("Invalid preview size".into());
     }
-    let image = image::RgbImage::from_fn(width, height, |x, y| {
-        let p = ((y * width + x) * 4) as usize;
-        image::Rgb([rgba[p], rgba[p + 1], rgba[p + 2]])
+    let pixels = rgba.as_chunks::<4>().0;
+    let gray = GrayImage::from_fn(width, height, |x, y| {
+        Rgba(pixels[(y * width + x) as usize]).to_luma()
     });
-    Ok(detect::detect(&image, false)?.into_flattened())
+    Ok(detect::detect_gray(&gray, gray.dimensions()).into_flattened())
 }
 
 #[wasm_bindgen(js_name = rtlPanels)]

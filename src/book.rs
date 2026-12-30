@@ -7,8 +7,9 @@ use image::{
 };
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, Cursor, Seek},
+    io::{BufRead, BufReader, Cursor, Read, Seek},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 pub const EXTENSIONS: &[&str] = &[
@@ -16,11 +17,18 @@ pub const EXTENSIONS: &[&str] = &[
     "bmp", "gif",
 ];
 const PDF_LONG_EDGE: u32 = 3200;
+const MAX_PDF_BYTES: u64 = 256 * 1024 * 1024;
 
 pub enum Book {
     Images(Vec<PathBuf>),
-    Archive(Archive<File>),
+    Archive(Mutex<Archive<File>>),
     Pdf(Pdf),
+}
+
+// Hayro's cache borrows the PDF and must stay on the thread that created it.
+pub struct PageReader<'a> {
+    book: &'a Book,
+    pdf_cache: Option<(usize, RenderCache<'a>)>,
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -55,9 +63,22 @@ impl Book {
         } else {
             match extension(path).as_str() {
                 ext @ ("zip" | "cbz" | "rar" | "cbr" | "7z" | "cb7" | "tar" | "cbt") => {
-                    Self::Archive(Archive::open(File::open(path).map_err(message)?, ext)?)
+                    Self::Archive(Mutex::new(Archive::open(
+                        File::open(path).map_err(message)?,
+                        ext,
+                    )?))
                 }
-                "pdf" => Self::Pdf(Pdf::new(fs::read(path).map_err(message)?).map_err(message)?),
+                "pdf" => {
+                    let mut file = File::open(path).map_err(message)?;
+                    let size = file.metadata().map_err(message)?.len();
+                    if size > MAX_PDF_BYTES {
+                        return Err("PDF exceeds the 256 MiB limit".into());
+                    }
+                    // Read only the checked length, even if the file grows after metadata().
+                    let mut bytes = vec![0; size as usize];
+                    file.read_exact(&mut bytes).map_err(message)?;
+                    Self::Pdf(Pdf::new(bytes).map_err(message)?)
+                }
                 ext if EXTENSIONS.contains(&ext) => Self::Images(vec![path.to_owned()]),
                 _ => return Err("Unsupported comic format".into()),
             }
@@ -71,11 +92,20 @@ impl Book {
     pub fn len(&self) -> usize {
         match self {
             Self::Images(paths) => paths.len(),
-            Self::Archive(archive) => archive.len(),
+            Self::Archive(archive) => archive.lock().unwrap().len(),
             Self::Pdf(pdf) => pdf.pages().len(),
         }
     }
 
+    pub fn reader(&self) -> PageReader<'_> {
+        PageReader {
+            book: self,
+            pdf_cache: None,
+        }
+    }
+}
+
+impl PageReader<'_> {
     #[cfg(test)]
     fn page(&mut self, index: usize) -> Result<RgbImage, String> {
         self.page_limited(index, 4096).map(|(image, _)| image)
@@ -94,17 +124,22 @@ impl Book {
     }
 
     fn load(&mut self, index: usize, page_limit: Option<u32>) -> Result<(RgbImage, u32), String> {
-        if index >= self.len() {
-            return Err("Page out of range".into());
-        }
         let (x, y) = page_limit.map_or((200, 244), |limit| (limit, limit));
-        let (mut image, orientation) = match self {
-            Self::Images(paths) => {
-                decode(BufReader::new(File::open(&paths[index]).map_err(message)?))
+        let (mut image, orientation) = match self.book {
+            Book::Images(paths) => {
+                let path = paths.get(index).ok_or("Page out of range")?;
+                decode(BufReader::new(File::open(path).map_err(message)?))
             }
-            Self::Archive(archive) => decode(Cursor::new(archive.page(index)?)),
-            Self::Pdf(pdf) => {
-                let page = &pdf.pages()[index];
+            Book::Archive(archive) => {
+                // Drop the seek lock before decoding, resizing or rotating.
+                let bytes = archive
+                    .lock()
+                    .map_err(|_| "Archive unavailable")?
+                    .page(index)?;
+                decode(Cursor::new(bytes))
+            }
+            Book::Pdf(pdf) => {
+                let page = pdf.pages().get(index).ok_or("Page out of range")?;
                 let (w, h) = page.render_dimensions();
                 let scale = match page_limit {
                     Some(limit) => limit.min(PDF_LONG_EDGE) as f32 / w.max(h),
@@ -118,9 +153,16 @@ impl Book {
                     y_scale: scale,
                     bg_color: WHITE,
                 };
+                // Only retain resources for the last page at the two reader scales.
+                if self.pdf_cache.as_ref().is_some_and(|(n, _)| *n != index) {
+                    self.pdf_cache = None;
+                }
+                let (_, cache) = self
+                    .pdf_cache
+                    .get_or_insert_with(|| (index, RenderCache::new()));
                 let pixmap = hayro::render(
                     page,
-                    &RenderCache::new(),
+                    cache,
                     &Default::default(),
                     &Default::default(),
                     &settings,
@@ -135,13 +177,7 @@ impl Book {
 
         // Composite before averaging so transparent pixels don't bleed into the artwork.
         if image.color().has_alpha() {
-            let mut rgba = image.into_rgba8();
-            for pixel in rgba.pixels_mut() {
-                let mut white = Rgba([255; 4]);
-                white.blend(pixel);
-                *pixel = white;
-            }
-            image = DynamicImage::ImageRgba8(rgba);
+            image = DynamicImage::ImageRgb8(on_white(image.into_rgba8()));
         }
         // EXIF 5–8 exchange width and height. Shrink before rotating or expanding grayscale to RGB.
         let (x, y) = if orientation.to_exif() >= 5 {
@@ -156,6 +192,26 @@ impl Book {
         image.apply_orientation(orientation);
         Ok((image.into_rgb8(), source_edge))
     }
+}
+
+fn on_white(image: image::RgbaImage) -> RgbImage {
+    let (width, height) = image.dimensions();
+    let mut bytes = image.into_raw();
+    // Pack RGB into the same allocation. The write cursor never passes the read cursor.
+    for i in 0..bytes.len() / 4 {
+        let rgb = match bytes.as_chunks::<4>().0[i] {
+            [r, g, b, 255] => [r, g, b],
+            [_, _, _, 0] => [255; 3],
+            rgba => {
+                let mut white = Rgba([255; 4]);
+                white.blend(&Rgba(rgba));
+                white.to_rgb().0
+            }
+        };
+        bytes[3 * i..3 * i + 3].copy_from_slice(&rgb);
+    }
+    bytes.truncate(bytes.len() / 4 * 3);
+    RgbImage::from_raw(width, height, bytes).unwrap()
 }
 
 fn decode(stream: impl BufRead + Seek) -> Result<(DynamicImage, Orientation), String> {
@@ -190,8 +246,9 @@ mod tests {
                 assert!(EXTENSIONS.contains(&ext));
                 let path = dir.join(format!("comic.{}", ext.to_ascii_uppercase()));
                 fs::copy(&fixture, &path).unwrap();
-                let mut book = Book::open(&path).unwrap();
-                assert_eq!(book.len(), 2);
+                let source = Book::open(&path).unwrap();
+                assert_eq!(source.len(), 2);
+                let mut book = source.reader();
                 for i in [0, 1, 0] {
                     let expected = if i == 0 { [255, 0, 0] } else { [0, 0, 255] };
                     assert_eq!(book.page(i).unwrap().get_pixel(0, 0).0, expected);
@@ -211,6 +268,23 @@ mod tests {
         tar.finish().unwrap();
         assert_eq!(Book::open(&cbt).unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn independent_readers_share_archive_without_mixing_pages() {
+        let source = Book::open(Path::new("tests/fixtures/pages.cbt")).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..8 {
+                    let cover = source.reader().thumbnail(0).unwrap();
+                    assert_eq!(cover.get_pixel(0, 0).0, [255, 0, 0]);
+                }
+            });
+            let mut reader = source.reader();
+            for _ in 0..8 {
+                assert_eq!(reader.page(1).unwrap().get_pixel(0, 0).0, [0, 0, 255]);
+            }
+        });
     }
 
     #[test]
@@ -244,8 +318,9 @@ mod tests {
             .unwrap();
         zip.finish().unwrap();
         for path in [&dir, &file] {
-            let mut book = Book::open(path).unwrap();
-            assert_eq!(book.len(), 2);
+            let source = Book::open(path).unwrap();
+            assert_eq!(source.len(), 2);
+            let mut book = source.reader();
             assert_eq!(book.page(0).unwrap().get_pixel(0, 0).0, [255; 3]);
             assert_eq!(book.page(1).unwrap().get_pixel(0, 0).0, [255, 0, 0]);
             assert_eq!(book.thumbnail(1).unwrap().dimensions(), (1, 1));
@@ -253,7 +328,8 @@ mod tests {
         }
         let page = dir.join("portrait.png");
         RgbImage::new(300, 600).save(&page).unwrap();
-        let mut book = Book::open(&page).unwrap();
+        let source = Book::open(&page).unwrap();
+        let mut book = source.reader();
         assert_eq!(book.thumbnail(0).unwrap().dimensions(), (122, 244));
         for limit in [256, 600, 2048] {
             let (image, source_edge) = book.page_limited(0, limit).unwrap();
@@ -267,23 +343,58 @@ mod tests {
         let mut pixels = RgbaImage::new(2, 1);
         pixels.put_pixel(1, 0, Rgba([0, 0, 255, 255]));
         pixels.save(&alpha).unwrap();
-        let (image, source_edge) = Book::open(&alpha).unwrap().page_limited(0, 1).unwrap();
+        let (image, source_edge) = Book::open(&alpha)
+            .unwrap()
+            .reader()
+            .page_limited(0, 1)
+            .unwrap();
         assert_eq!(source_edge, 2);
         assert_eq!(image.get_pixel(0, 0).0, [128, 128, 255]);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
+    fn composites_into_the_original_buffer_for_all_alpha_values() {
+        let rgba = RgbaImage::from_fn(16, 16, |x, y| Rgba([32, 128, 234, (16 * y + x) as u8]));
+        let ptr = rgba.as_ptr();
+        let expected = RgbImage::from_fn(16, 16, |x, y| {
+            let mut white = Rgba([255; 4]);
+            white.blend(rgba.get_pixel(x, y));
+            white.to_rgb()
+        });
+        let rgb = on_white(rgba);
+        assert_eq!(rgb.as_ptr(), ptr);
+        assert_eq!(rgb, expected);
+    }
+
+    #[test]
+    fn rejects_oversized_pdf_before_parsing() {
+        let path = std::env::temp_dir().join(format!("panelight-large-{}.pdf", std::process::id()));
+        File::create_new(&path)
+            .unwrap()
+            .set_len(MAX_PDF_BYTES + 1)
+            .unwrap();
+        let error = Book::open(&path).err().unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(error.contains("256 MiB"));
+    }
+
+    #[test]
     fn render_pdf() {
         let pdf = b"%PDF-1.4
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj
+2 0 obj << /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >> endobj
 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] >> endobj
-trailer << /Root 1 0 R /Size 4 >>
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] >> endobj
+trailer << /Root 1 0 R /Size 5 >>
 %%EOF";
-        let mut book = Book::Pdf(Pdf::new(pdf.to_vec()).unwrap());
-        assert_eq!(book.len(), 1);
-        assert_eq!(book.thumbnail(0).unwrap().dimensions(), (200, 100));
+        let source = Book::Pdf(Pdf::new(pdf.to_vec()).unwrap());
+        assert_eq!(source.len(), 2);
+        let mut book = source.reader();
+        assert_eq!(
+            source.reader().thumbnail(0).unwrap().dimensions(),
+            (200, 100)
+        );
         let (image, source_edge) = book.page_limited(0, 2048).unwrap();
         assert_eq!(image.dimensions(), (2048, 1024));
         assert_eq!(source_edge, 3200);
@@ -291,5 +402,12 @@ trailer << /Root 1 0 R /Size 4 >>
         assert_eq!(source_edge, 3200);
         assert_eq!(image.dimensions(), (3200, 1600));
         assert_eq!(image.get_pixel(0, 0).0, [255; 3]);
+        assert_eq!(book.pdf_cache.as_ref().unwrap().0, 0);
+        assert_eq!(
+            book.page_limited(1, 200).unwrap().0.dimensions(),
+            (100, 200)
+        );
+        assert_eq!(book.pdf_cache.as_ref().unwrap().0, 1);
+        assert!(book.page(2).is_err());
     }
 }

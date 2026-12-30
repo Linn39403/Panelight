@@ -150,7 +150,8 @@ fn read_entry(entry: impl Read, size: u64) -> Result<Vec<u8>, String> {
     if size > MAX_ENTRY {
         return Err("Archived image exceeds 64 MiB".into());
     }
-    let mut bytes = Vec::new();
+    // Use the archive's size hint without reserving 64 MiB for a bad header.
+    let mut bytes = Vec::with_capacity(size.min(4 * 1024 * 1024) as usize);
     entry
         .take(MAX_ENTRY + 1)
         .read_to_end(&mut bytes)
@@ -180,6 +181,32 @@ mod tests {
         assert_eq!(book.page(1).unwrap(), b"10.APNG");
         assert_eq!(book.page(0).unwrap(), b"2.Jfif");
         assert!(book.page(2).is_err());
+    }
+
+    #[test]
+    fn entry_reservation_is_bounded_but_larger_pages_still_load() {
+        let cap = 4 * 1024 * 1024;
+        for (declared, expected) in [(8192, 8192), (MAX_ENTRY, cap)] {
+            let bytes = read_entry(std::io::empty(), declared).unwrap();
+            assert_eq!(bytes.capacity(), expected as usize);
+        }
+        let bytes = read_entry(std::io::repeat(42).take(cap + 1), cap + 1).unwrap();
+        assert_eq!(bytes.len(), cap as usize + 1);
+        assert_eq!(bytes.last(), Some(&42));
+    }
+
+    #[test]
+    fn tar_pages_stop_at_their_entry_boundaries() {
+        let mut tar = tar::Builder::new(Vec::new());
+        for name in ["10.jpg", "2.png"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(name.len() as u64);
+            tar.append_data(&mut header, name, name.as_bytes()).unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        let mut book = Archive::open(Cursor::new(bytes), "cbt").unwrap();
+        assert_eq!(book.page(0).unwrap(), b"2.png");
+        assert_eq!(book.page(1).unwrap(), b"10.jpg");
     }
 
     #[test]

@@ -10,6 +10,12 @@ let lens = false, diameter = 320, power = 2, pointer;
 const pressed = (id, on) => el(id).setAttribute("aria-pressed", on);
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
+if (/Mac|iPhone|iPad/.test(navigator.platform)) {
+  for (const hint of document.querySelectorAll(".hint u, #helpDialog dt")) {
+    hint.textContent = hint.textContent.replaceAll("Ctrl+", "Cmd+");
+  }
+}
+
 // One image for all views. Boxes use Lite's original page coordinates.
 function crop(node, [l,t,r,b], w, h, factor = 1) {
   const k = Math.min(w / (r-l), h / (b-t)) * factor;
@@ -250,7 +256,7 @@ function openComic(input, next = []) {
   previews.close();
   const id = library.key(input), state = initial(id);
   const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
-  const worker = new Worker("worker.js?v=4",{type:"module"});
+  const worker = new Worker("worker.js?v=7",{type:"module"});
   read({worker,id,name,next},state.number || 1,state,input);
 }
 function openFiles(list, folder = false) {
@@ -353,9 +359,11 @@ function settings() {
   for (const id of ["openFolder","focus","direction","edit","bookmarks","bookmark","fit","back","volume"]) {
     const control = el(id);
     if (control.offsetWidth || (control.hidden && id !== "edit")) continue;
-    const button = document.createElement("button");
-    button.textContent = id === "bookmark" ? "Toggle bookmark" :
-      id === "direction" ? (rtl ? "Read left to right" : "Read right to left") : control.textContent;
+    const button = control.cloneNode(true);
+    button.removeAttribute("id");
+    button.hidden = false;
+    if (id === "bookmark") button.replaceChildren("Toggle\u00a0",button.querySelector("u"),"ookmark");
+    if (id === "direction") button.textContent = rtl ? "Read left to right" : "Read right to left";
     button.onclick = () => { el("settingsDialog").close(); control.click(); };
     tools.append(button);
   }
@@ -467,8 +475,14 @@ document.addEventListener("click", e => {
   if (e.detail) e.target.closest("button")?.blur();
 });
 window.onkeydown = e => {
-  if (document.querySelector("dialog[open]") || e.altKey || e.target === scale) return;
+  if (e.altKey || e.target === scale) return;
   const key = e.key.toLowerCase();
+  if (el("homeDialog").open && (e.ctrlKey || e.metaKey) && key === "o") {
+    e.preventDefault();
+    el("homeDialog").close();
+    return e.shiftKey ? actions.openFolder() : actions.open();
+  }
+  if (document.querySelector("dialog[open]")) return;
   if (e.ctrlKey || e.metaKey) {
     const action = {o:e.shiftKey ? actions.openFolder : actions.open,h:actions.home,b:actions.bookmarks,g:actions.jump}[key];
     if (action) {e.preventDefault();action();}

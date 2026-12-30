@@ -1,6 +1,6 @@
 use crate::{GOLD, INK};
 use eframe::egui::{self, *};
-use std::{env, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 pub struct Settings {
     pub background: Color32,
@@ -8,11 +8,7 @@ pub struct Settings {
 }
 
 fn config_dir() -> Option<PathBuf> {
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|p| p.join(".config")))?;
-    Some(base.join("panelight"))
+    crate::progress::app_dir("XDG_CONFIG_HOME", "APPDATA", ".config")
 }
 
 impl Default for Settings {

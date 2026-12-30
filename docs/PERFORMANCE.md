@@ -1,5 +1,20 @@
 # Linux trial measurements
 
+## Unreleased reader changes
+
+We compared local release builds immediately before and after the decoding and detection changes. These are medians in MiB using the same six-page CBZ and Home procedure described below. See [the individual runs](RAM.csv) under `before-reader` and `after-reader`.
+
+| Edition | Runs per build | Earlier settled | Updated settled | Earlier peak | Updated peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lite | 3 | 148.3 | 148.1 | 210.1 | 209.7 |
+| AI | 7 | 367.6 | 372.3 | 425.5 | 410.3 |
+
+AI retains a 3.80 MiB input buffer between calls. Peak memory varied across launches, and the ranges overlapped. These readings cover normal reading with one page ahead. When browsing previews, simultaneous page and thumbnail decodes can briefly hold two full-resolution images.
+
+In a separate test, a worker started making a thumbnail from a 3,000 × 4,500 RGBA PNG. Ten milliseconds later, a second worker requested a 720 × 1,080 PNG from the same stored CBZ. Median time from the second request to decoded RGB fell from **61.8 ms to 2.7 ms** across seven trials per build. This excludes panel detection, texture upload and drawing.
+
+For web Lite, the WebAssembly module's linear memory after the first detector call fell from **9.31 MiB to 6.25 MiB**. We used Node 22 with a synthetic 1,024 × 1,024 RGBA page and a white gutter. Both builds returned the same panel bounds. This measures the module's memory separately from the browser and its image buffers.
+
 ## v0.4.0 reading memory
 
 We compared the local builds before the 0.3.2 and 0.4.0 changes with the final 0.4.0 executables. Both editions stayed within 1 MiB of their earlier median on this workload.

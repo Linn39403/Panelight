@@ -1,76 +1,102 @@
 //! Panel detection on the local CPU. Rectangles are [left, top, right, bottom)
 //! in original page pixels.
+use image::GrayImage;
 #[cfg(feature = "ai")]
 use image::imageops;
-use image::{GrayImage, Pixel, RgbImage};
+#[cfg(not(target_arch = "wasm32"))]
+use image::{Pixel, RgbImage};
 #[cfg(feature = "ai")]
-use ort::{session::Session, value::Tensor};
+use ort::{session::Session, value::TensorRef};
 #[cfg(feature = "ai")]
 use std::{error::Error, path::Path, sync::Mutex};
 
 pub type Rect = [u32; 4];
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
+    let size = image.dimensions();
     #[cfg(feature = "ai")]
     if _use_model {
         let model = crate::asset("model/panels.onnx");
         if model.is_file() {
             let boxes = infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
-            if !boxes.is_empty() {
-                return Ok(finish(image, boxes));
+            match boxes.len() {
+                0 => (),
+                1 => return Ok(boxes), // Confident full page, no gutters to check.
+                _ => return Ok(finish(&preview(image), size, boxes)),
             }
         }
     }
-    Ok(finish(image, gutters(image)))
+    Ok(detect_gray(&preview(image), size))
 }
 
-fn finish(image: &RgbImage, mut boxes: Vec<Rect>) -> Vec<Rect> {
+pub fn detect_gray(gray: &GrayImage, size: (u32, u32)) -> Vec<Rect> {
+    finish(gray, size, gutters(gray, size))
+}
+
+fn finish(gray: &GrayImage, size: (u32, u32), mut boxes: Vec<Rect>) -> Vec<Rect> {
     if boxes.len() < 2 {
-        return vec![[0, 0, image.width(), image.height()]];
+        return vec![[0, 0, size.0, size.1]];
     }
-    crossing_dialogue(image, &mut boxes);
+    crossing_dialogue(gray, size, &mut boxes);
     order(&mut boxes, false);
     boxes
 }
 
+fn scale(v: u32, from: u32, to: u32) -> u32 {
+    (v * to + from / 2) / from
+}
+
 // A balloon can hide a horizontal gutter between neighboring columns.
 // Look for aligned gaps at the frame edges, where the text rarely reaches.
-fn crossing_dialogue(image: &RgbImage, boxes: &mut Vec<Rect>) {
+fn crossing_dialogue(image: &GrayImage, (width, height): (u32, u32), boxes: &mut Vec<Rect>) {
     let h = image.height();
     let margin = h / 40;
     if margin < 3 {
         return;
     }
-    let bright = |x, y| image.get_pixel(x, y).to_luma()[0] >= 245;
+    // Inspect the preview, but only map changed edges back to source pixels.
+    let frame = |[l, t, r, b]: Rect| {
+        [
+            scale(l, width, image.width()),
+            scale(t, height, h),
+            scale(r, width, image.width()),
+            scale(b, height, h),
+        ]
+    };
+    let bright = |x, y| image.get_pixel(x, y)[0] >= 245;
+    // Repairs only move horizontal seams, so these side strips never change.
+    let columns: Vec<_> = boxes.iter().copied().map(frame).collect();
     let mut start = 0;
     for end in 0..h {
-        if boxes.iter().all(|&[l, _, r, _]| {
+        if columns.iter().all(|&[l, _, r, _]| {
             let strip = ((r - l) / 32).max(1);
-            (l..l + strip).chain(r - strip..r).all(|x| bright(x, end))
+            l < r && (l..l + strip).chain(r - strip..r).all(|x| bright(x, end))
         }) {
             continue;
         }
         let top = start;
         start = end + 1;
-        if !(3.max(h / 160)..=margin).contains(&(end - top)) || end + h / 6 > h {
+        // A gap spanning 1/40 of the source can round up by one preview row.
+        if !(3.max(h / 160)..=h.div_ceil(40)).contains(&(end - top)) || end + h / 6 > h {
             continue;
         }
 
         // Only consider a shared break with lettering between white margins.
         let above = |&[_, t, _, b]: &Rect| t + h / 6 < top && b + margin >= top;
-        if boxes.iter().filter(|r| above(r)).count() < 2 {
+        if boxes.iter().copied().map(frame).filter(above).count() < 2 {
             continue;
         }
         for i in 0..boxes.len() {
-            let [l, _, r, b] = boxes[i];
-            if !above(&boxes[i]) {
+            let rect @ [l, _, r, b] = frame(boxes[i]);
+            if !above(&rect) {
                 continue;
             }
             let mut ink = 0;
             let mut paper = 0;
             for y in top..end {
                 for x in l..r {
-                    let value = image.get_pixel(x, y).to_luma()[0];
+                    let value = image.get_pixel(x, y)[0];
                     ink += u32::from(value < 160);
                     paper += u32::from(value >= 231);
                 }
@@ -95,8 +121,8 @@ fn crossing_dialogue(image: &RgbImage, boxes: &mut Vec<Rect>) {
                 continue;
             }
             // Move both crops together, or recover a missed lower panel.
-            let cut = y - h / 200;
-            if let Some(j) = boxes.iter().position(|&[x, y, u, v]| {
+            let cut = scale(y - h / 200, h, height);
+            if let Some(j) = boxes.iter().copied().map(frame).position(|[x, y, u, v]| {
                 x.abs_diff(l) < margin
                     && u.abs_diff(r) < margin
                     && y.abs_diff(end) < h / 12
@@ -104,7 +130,8 @@ fn crossing_dialogue(image: &RgbImage, boxes: &mut Vec<Rect>) {
             }) {
                 boxes[j][1] = cut;
             } else if b > end + h / 6 {
-                boxes.push([l, cut, r, b]);
+                let [left, _, right, bottom] = boxes[i];
+                boxes.push([left, cut, right, bottom]);
             } else {
                 continue;
             }
@@ -115,11 +142,12 @@ fn crossing_dialogue(image: &RgbImage, boxes: &mut Vec<Rect>) {
 
 #[cfg(feature = "ai")]
 fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
-    static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+    const PLANE: usize = 576 * 576;
+    static SESSION: Mutex<Option<(Session, Vec<f32>)>> = Mutex::new(None);
     let mut cache = SESSION.lock().map_err(|_| "Model unavailable")?;
-    let session = match cache.as_mut() {
+    let (session, data) = match cache.as_mut() {
         Some(session) => session,
-        None => cache.insert(
+        None => cache.insert((
             Session::builder()?
                 .with_intra_threads(
                     std::thread::available_parallelism().map_or(1, |n| n.get().min(2)),
@@ -130,22 +158,18 @@ fn infer(image: &RgbImage, model: &Path) -> Result<Vec<Rect>, Box<dyn Error>> {
                 .with_memory_pattern(false)?
                 .with_prepacking(false)?
                 .commit_from_file(model)?,
-        ),
+            vec![0.; 3 * PLANE],
+        )),
     };
 
     // forkger/manga-panel-rfdetr expects stretched RGB in ImageNet-normalized CHW order.
     let rgb = imageops::resize(image, 576, 576, imageops::Triangle);
-    let mut data = Vec::with_capacity(3 * 576 * 576);
-    for (channel, (mean, std)) in [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
-        .into_iter()
-        .enumerate()
-    {
-        data.extend(
-            rgb.pixels()
-                .map(|p| (p[channel] as f32 / 255.0 - mean) / std),
-        );
+    for (i, p) in rgb.pixels().enumerate() {
+        data[i] = (p[0] as f32 / 255.0 - 0.485) / 0.229;
+        data[i + PLANE] = (p[1] as f32 / 255.0 - 0.456) / 0.224;
+        data[i + 2 * PLANE] = (p[2] as f32 / 255.0 - 0.406) / 0.225;
     }
-    let input = Tensor::from_array(([1, 3, 576, 576], data))?;
+    let input = TensorRef::from_array_view(([1, 3, 576, 576], data.as_slice()))?;
     let outputs = session.run(ort::inputs![input])?;
     let (_, dets) = outputs
         .get("dets")
@@ -219,21 +243,26 @@ pub fn order(boxes: &mut [Rect], rtl: bool) {
     boxes.sort_by_key(|r| (r[1], if rtl { u32::MAX - r[2] } else { r[0] }));
 }
 
-fn gutters(image: &RgbImage) -> Vec<Rect> {
+#[cfg(not(target_arch = "wasm32"))]
+fn preview(image: &RgbImage) -> GrayImage {
     let (w, h) = image.dimensions();
     let scale = (1024. / w.max(h) as f32).min(1.);
     let size = |v: u32| ((v as f32 * scale).round() as u32).max(1);
     let (tw, th) = (size(w), size(h));
     // Sample luminance directly so Lite needs just one small grayscale buffer.
-    let gray = GrayImage::from_fn(tw, th, |x, y| {
+    GrayImage::from_fn(tw, th, |x, y| {
         image
             .get_pixel((x * w + w / 2) / tw, (y * h + h / 2) / th)
             .to_luma()
-    });
+    })
+}
+
+fn gutters(gray: &GrayImage, (w, h): (u32, u32)) -> Vec<Rect> {
+    let (tw, th) = gray.dimensions();
     let mut boxes = vec![];
     for dark in [false, true] {
         boxes.clear();
-        cut(&gray, dark, [0, 0, tw, th], &mut boxes);
+        cut(gray, dark, [0, 0, tw, th], &mut boxes);
         // A thin black stroke can isolate a short sliver of a splash page.
         // Keep aligned columns, wide gutters, and layouts with more panels.
         if dark
@@ -254,7 +283,7 @@ fn gutters(image: &RgbImage) -> Vec<Rect> {
     for rect in &mut boxes {
         for (i, v) in rect.iter_mut().enumerate() {
             let (full, small) = if i % 2 == 0 { (w, tw) } else { (h, th) };
-            *v = (*v as f32 * full as f32 / small as f32).round() as u32;
+            *v = scale(*v, small, full);
         }
     }
     boxes
@@ -395,11 +424,12 @@ mod tests {
 
     #[test]
     fn speech_across_a_row_keeps_the_whole_balloon_with_the_lower_panel() {
-        // Lettering and balloon outlines interrupt both gutters.
+        // The widest supported gap (1/40 of the page) rounds up to 26 rows
+        // in the 1024px preview. Lettering and outlines interrupt both gutters.
         let page = RgbImage::from_fn(460, 640, |x, y| {
             let x = x % 230;
             let frame =
-                (10..210).contains(&x) && (10..630).contains(&y) && !(380..394).contains(&y);
+                (10..210).contains(&x) && (10..630).contains(&y) && !(380..396).contains(&y);
             let bubble = (40..180).contains(&x) && (350..425).contains(&y);
             let text = (65..155).contains(&x) && (360..410).contains(&y) && x % 8 < 3 && y % 9 < 6;
             let dark = if bubble {
@@ -421,17 +451,44 @@ mod tests {
         let frames = vec![
             [10, 10, 210, 380],
             [240, 10, 440, 380],
-            [10, 394, 210, 630],
-            [240, 394, 440, 630],
+            [10, 396, 210, 630],
+            [240, 396, 440, 630],
         ];
-        assert_eq!(finish(&page, frames.clone()), boxes);
+        assert_eq!(
+            finish(&preview(&page), page.dimensions(), frames.clone()),
+            boxes
+        );
         let mut rtl = boxes.clone();
         order(&mut rtl, true);
         assert_eq!(rtl, [boxes[1], boxes[0], boxes[3], boxes[2]]);
 
+        // On large pages, repair the seam but preserve off-grid AI edges.
+        let large = image::imageops::resize(&page, 1380, 1920, image::imageops::Nearest);
+        let gray = preview(&large);
+        assert_eq!(gray.height(), 1024);
+        let lite = detect(&large, false).unwrap();
+        assert_eq!(lite.len(), 4);
+        let cut = lite[0][3];
+        assert!((1020..=1050).contains(&cut));
+        assert_eq!(lite[2][1], cut);
+        let mut ai = frames
+            .iter()
+            .map(|r| r.map(|v| v * 3 + 1))
+            .collect::<Vec<_>>();
+        let repaired = finish(&gray, large.dimensions(), ai.clone());
+        for i in 0..2 {
+            ai[i][3] = cut;
+            ai[i + 2][1] = cut;
+        }
+        assert_eq!(repaired, ai);
+        // A clipped model hit narrower than a preview pixel must stay in bounds.
+        let size = (gray.width() * 3, gray.height() * 3);
+        let clipped = vec![[0, 0, 1, size.1], [size.0 - 1, 0, size.0, size.1]];
+        assert_eq!(finish(&gray, size, clipped.clone()), clipped);
+
         // A clean gutter should keep the original frame edges.
         let mut clean = page;
-        for y in 380..394 {
+        for y in 380..396 {
             for x in 0..clean.width() {
                 clean.put_pixel(x, y, Rgb([255; 3]));
             }
@@ -481,14 +538,24 @@ mod tests {
     #[test]
     fn sample_page() {
         let image = sample();
-        let expected = gutters(&image);
-        assert_eq!(expected.len(), 5);
+        let expected = detect(&image, false).unwrap();
+        assert_eq!(
+            expected,
+            [
+                [1, 3, 1023, 435],
+                [3, 446, 591, 980],
+                [600, 446, 1023, 980],
+                [3, 992, 390, 1532],
+                [400, 992, 1023, 1533],
+            ]
+        );
         #[cfg(feature = "ai")]
         if crate::asset("model/panels.onnx").is_file() {
             let model = crate::asset("model/panels.onnx");
             let mut panels = infer(&image, &model).unwrap();
             order(&mut panels, false);
             assert_eq!(panels.len(), 5);
+            assert_eq!(detect(&image, true).unwrap(), panels);
             for (actual, target) in panels.iter().flatten().zip(expected.iter().flatten()) {
                 assert!(actual.abs_diff(*target) < 30);
             }

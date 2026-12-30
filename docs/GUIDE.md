@@ -37,6 +37,8 @@ Detail can take a moment to appear while the next page is being prepared. The li
 
 ## Controls
 
+Underlined keys on buttons show their shortcuts. Press Esc for Full page, T for Preview, F for Focus or Z for Lens. P switches between Panels and Pages. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
+
 | Action | Control |
 | --- | --- |
 | Return to recently opened comics | Home in the toolbar or Ctrl+H |
@@ -74,7 +76,9 @@ The two editions share the full local paths of the last 12 comics in `$XDG_STATE
 
 The gear changes the background around the comic. Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
 
-Panel changes are instant, with no animated pan or zoom. If a crop misses dialogue, press Escape and zoom manually. A single detected region leaves the full page visible. Images are limited to 48 megapixels and 16,384 pixels per side, with a 64 MiB limit per uncompressed archive entry. Duplicate ZIP or 7z paths can collapse to a single page. Use single-volume, unencrypted archives. Some older solid RAR archives and newer RAR compression methods are unsupported. Solid 7z archives may take longer to seek. Raster images still decode at source resolution and PDF file bytes remain in memory. During a switch, the old and incoming comic can briefly use memory at the same time.
+On Windows, new installs use `%LOCALAPPDATA%\panelight` for reading history and `%APPDATA%\panelight` for settings. If an older home folder exists and the corresponding AppData folder does not, Panelight keeps using the old location. Absolute XDG paths take precedence.
+
+Panel changes are instant, with no animated pan or zoom. If a crop misses dialogue, press Escape and zoom manually. A single detected region leaves the full page visible. Images are limited to 48 megapixels and 16,384 pixels per side, with a 64 MiB limit per uncompressed archive entry. Duplicate ZIP or 7z paths can collapse to a single page. Use single-volume, unencrypted archives. Some older solid RAR archives and newer RAR compression methods are unsupported. Solid 7z archives may take longer to seek. Raster images still decode at source resolution. Panelight reads PDFs into memory and limits each PDF to 256 MiB. During a switch, the old and incoming comic can briefly use memory at the same time.
 
 ## Correcting panels
 
@@ -86,7 +90,7 @@ Panelight saves edited rectangles in `layouts` under the same state folder as bo
 
 ## Next volume
 
-Panelight checks the current folder only when asked. It looks for the next archive or PDF by natural filename order, so volume 10 follows volume 9. It skips images, folders, hidden names and symlinks. A folder with multiple series can suggest a different series. Opening a suggested comic uses its saved progress.
+Panelight checks the current folder only when asked. It looks for the next archive or PDF by natural filename order, so volume 10 follows volume 9. File symlinks count under their link names. It skips images, folders, hidden names and broken links. A folder with multiple series can suggest a different series. Opening a suggested comic uses its saved progress.
 
 ## Source builds
 

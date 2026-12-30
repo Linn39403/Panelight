@@ -47,7 +47,7 @@ impl Lens {
     }
 
     pub fn button(&self, ui: &mut Ui) -> bool {
-        let label = RichText::new("Lens").color(if self.enabled { INK } else { Color32::WHITE });
+        let label = crate::key_label(ui, "Lens &Z", self.enabled);
         let response = ui.add(Button::new(label).selected(self.enabled).corner_radius(7))
             .on_hover_text("Magnifier · Z or middle-click\nWheel to resize · Shift + wheel to zoom\n/ to reset · Esc to close");
         response.clicked()

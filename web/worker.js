@@ -1,4 +1,4 @@
-import init, { Comic, panels, rtlPanels } from "./lite.js?v=4";
+import init, { Comic, panels, rtlPanels } from "./lite.js?v=7";
 
 let file, files, book, pdf, total, current, ahead;
 const reader = new FileReaderSync();
@@ -79,13 +79,13 @@ async function handle(data) {
   let number = data.number ?? 1;
   try {
     if (data.file || data.files) {
-      await init({module_or_path:new URL("./lite_bg.wasm?v=4", import.meta.url)});
+      await init({module_or_path:new URL("./lite_bg.wasm?v=7", import.meta.url)});
       file = data.file;
       files = data.files;
       if (file) {
         const ext = file.name.split(".").pop().toLowerCase();
         if (ext === "pdf") {
-          if (file.size > 256 * 1024 * 1024) throw Error("For PDFs over 256 MiB, use the desktop app.");
+          if (file.size > 256 * 1024 * 1024) throw Error("PDF exceeds the 256 MiB limit.");
           const module = await import("./pdf.js");
           await module.default();
           pdf = new module.Document(new Uint8Array(await file.arrayBuffer()));

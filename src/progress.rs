@@ -9,6 +9,7 @@ use std::{
     hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,13 +33,35 @@ pub struct Progress {
     last: Option<Position>,
 }
 
+pub(super) fn app_dir(xdg: &str, windows: &str, fallback: &str) -> Option<PathBuf> {
+    let base = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if let Some(path) = base(xdg) {
+        return Some(path.join("panelight"));
+    }
+    let legacy = env::home_dir()
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(fallback).join("panelight"));
+    if cfg!(windows)
+        && let Some(root) = base(windows)
+    {
+        return Some(windows_dir(root.join("panelight"), legacy));
+    }
+    legacy
+}
+
+fn windows_dir(native: PathBuf, legacy: Option<PathBuf>) -> PathBuf {
+    // Keep using existing data from older Windows releases.
+    legacy
+        .filter(|old| !native.is_dir() && old.is_dir())
+        .unwrap_or(native)
+}
+
 fn state_dir() -> io::Result<PathBuf> {
-    env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|p| p.join(".local/state")))
-        .filter(|p| p.is_absolute())
-        .map(|base| base.join("panelight"))
+    app_dir("XDG_STATE_HOME", "LOCALAPPDATA", ".local/state")
         .ok_or_else(|| io::Error::other("No state directory"))
 }
 
@@ -58,8 +81,10 @@ fn writer() -> fs::OpenOptions {
 }
 
 fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let counter = NEXT.fetch_add(1, Ordering::Relaxed);
     let nonce = RandomState::new().hash_one(std::process::id());
-    let temp = file.with_extension(format!("{nonce:x}.tmp"));
+    let temp = file.with_extension(format!("{nonce:x}-{counter:x}.tmp"));
     let mut output = writer().create_new(true).open(&temp)?;
     let written = output.write_all(data);
     drop(output);
@@ -191,12 +216,11 @@ pub fn recent() -> io::Result<Vec<PathBuf>> {
 }
 
 pub fn recent_path(path: &Path) -> io::Result<PathBuf> {
-    let mut target = path.canonicalize()?;
-    // Format selection depends on the extension, which can belong to a symlink.
-    if target.extension() != path.extension() && !target.is_dir() {
-        target = std::path::absolute(path)?;
+    // A file link supplies both the format extension and the folder for Next volume.
+    if path.is_symlink() && path.is_file() {
+        return std::path::absolute(path);
     }
-    Ok(target)
+    path.canonicalize()
 }
 
 pub fn record(path: &Path) -> io::Result<()> {
@@ -350,6 +374,37 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_prefers_appdata_without_hiding_legacy_saves() {
+        let root = env::temp_dir().join(format!("panelight-appdata-{}", std::process::id()));
+        let native = root.join("AppData/panelight");
+        let legacy = root.join(".config/panelight");
+        let choose = || windows_dir(native.clone(), Some(legacy.clone()));
+        assert_eq!(choose(), native);
+        fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(choose(), legacy);
+        fs::create_dir_all(&native).unwrap();
+        assert_eq!(choose(), native);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_replacements_leave_one_complete_record() {
+        let dir = env::temp_dir().join(format!("panelight-replace-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("position");
+        std::thread::scope(|scope| {
+            let file = &file;
+            for n in 0..8 {
+                scope.spawn(move || replace(file, &[n; 64]).unwrap());
+            }
+        });
+        let bytes = fs::read(file).unwrap();
+        assert_eq!(bytes, [bytes[0]; 64]);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn custom_layouts_preserve_order_and_reject_invalid_bounds() {

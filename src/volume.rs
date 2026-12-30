@@ -31,7 +31,7 @@ fn successor(current: &Path) -> io::Result<Option<PathBuf>> {
             || !supported(Path::new(&name))
             || !later(&name, current)
             || next.as_ref().is_some_and(|best| !later(best, &name))
-            || !entry.file_type()?.is_file()
+            || !entry.path().is_file()
         {
             continue;
         }
@@ -72,7 +72,10 @@ impl Volume {
 impl Reader {
     pub(super) fn volume_controls(&mut self, ui: &mut Ui) {
         if ui
-            .add_sized([144., 32.], Button::new("Next volume"))
+            .add_sized(
+                [144., 32.],
+                Button::new(key_label(ui, "&Next volume", false)),
+            )
             .on_hover_text("Find the next comic in this folder · N")
             .clicked()
         {
@@ -176,6 +179,18 @@ mod tests {
         assert_eq!(next("Book 2.CBR"), Some(dir.join("Book 10.PDF")));
         assert_eq!(next("Book 10.PDF"), None);
         assert!(!Volume::new(&dir.join("book 4.png")).available());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink("missing", dir.join("Book 6.cbz")).unwrap();
+            let link = dir.join("Book 7.PDF");
+            let target = dir.join("Book 3.cbz/external.PDF");
+            fs::write(&target, []).unwrap();
+            symlink(target, &link).unwrap();
+            assert_eq!(next("Book 2.CBR"), Some(link.clone()));
+            let reopened = progress::recent_path(&link).unwrap();
+            assert_eq!(successor(&reopened).unwrap(), Some(dir.join("Book 10.PDF")));
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

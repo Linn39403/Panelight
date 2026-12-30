@@ -7,28 +7,28 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=5">
+  <link rel="stylesheet" href="reader.css?v=7">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=4">
   <link rel="stylesheet" href="editor.css?v=4">
   <script defer src="sample.js?v=4"></script>
   <script defer src="preview.js?v=4"></script>
-  <script defer src="library.js?v=4"></script>
+  <script defer src="library.js?v=7"></script>
   <script defer src="editor.js?v=4"></script>
-  <script defer src="reader.js?v=4"></script>
+  <script defer src="reader.js?v=7"></script>
 </head>
 <body>
   <header>
     <div class="brand"><img src="panelight.svg" width="36" height="36" alt=""><span>Panelight</span><b>LITE</b></div>
     <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
     <input type="file" hidden multiple id="folder" webkitdirectory>
-    <button id="home" title="Recently opened (Ctrl+H)">Home</button>
-    <button id="open" title="Open local comics or images (Ctrl+O). Files stay on this device.">Open file</button>
-    <button id="openFolder" title="Open an image folder (Ctrl+Shift+O)">Folder</button>
+    <button id="home" class="hint" title="Recently opened" aria-keyshortcuts="Control+H Meta+H">Home <u>Ctrl+H</u></button>
+    <button id="open" class="hint" title="Open local comics or images. Files stay on this device." aria-keyshortcuts="Control+O Meta+O">Open file <u>Ctrl+O</u></button>
+    <button id="openFolder" class="hint" title="Open an image folder" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Folder <u>Ctrl+Shift+O</u></button>
     <h1 id="name"></h1>
-    <button id="focus" title="Hide controls (F)">Focus</button>
-    <button id="full" title="View full page (G)">Full page</button>
-    <button id="guided" title="Guided reading (G)">Guided</button>
+    <button id="focus" title="Hide controls (F)" aria-keyshortcuts="F"><u>F</u>ocus</button>
+    <button id="full" class="hint" title="View full page (Esc). G switches views." aria-keyshortcuts="Escape">Full page <u>Esc</u></button>
+    <button id="guided" title="Guided reading (G)" aria-keyshortcuts="G"><u>G</u>uided</button>
     <button id="direction" title="Change reading order">Left to right</button>
     <button id="settings" aria-label="Settings" title="Settings and shortcuts">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.6 2.5 2 .9 2.2-1.3 2.6 2.8-1.2 2.2.7 1.7 2.1.4v3.1l-2.6.7-.7 1.7 1.1 2.2-2.5 2.4-2.2-1.2-1.8.7-.6 2h-3.5l-.6-2.2-1.8-.8-2.2 1.1-2.5-2.6L4.3 16l-.7-1.7-2.2-.5v-3.6l2.3-.6.8-1.7-1.2-2.1 2.6-2.4L8 4.6l1.5-.6z"/></svg>
@@ -37,18 +37,18 @@
   <nav aria-label="Reader sidebar">
     <div class="navTools">
       <div class="tabs">
-        <button id="panelTab" title="Show panels (P)">Panels</button>
-        <button id="pageTab" title="Show pages (P)">Pages</button>
+        <button id="panelTab" title="Switch sidebar (P)" aria-keyshortcuts="P"><u>P</u>anels</button>
+        <button id="pageTab" title="Switch sidebar (P)" aria-keyshortcuts="P"><u>P</u>ages</button>
       </div>
       <div class="marks">
-        <button id="bookmark" aria-label="Toggle bookmark" title="Toggle bookmark (B)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20l-7-5-7 5z"/></svg>
+        <button id="bookmark" aria-label="Toggle bookmark" title="Toggle bookmark (B)" aria-keyshortcuts="B">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20l-7-5-7 5z"/></svg><u>B</u>
         </button>
         <button id="bookmarks" title="Bookmarks (Ctrl+B)">Bookmarks</button>
       </div>
-      <button id="volume" hidden title="Next volume (N)">Next volume</button>
+      <button id="volume" hidden title="Next volume (N)" aria-keyshortcuts="N"><u>N</u>ext volume</button>
       <button id="back" hidden title="Back to reading (Backspace)">Back<span>&nbsp;to reading</span></button>
-      <button id="edit" title="Edit panels (E)">Edit<span>&nbsp;panels</span></button>
+      <button id="edit" title="Edit panels (E)" aria-keyshortcuts="E"><u>E</u>dit<span>&nbsp;panels</span></button>
     </div>
     <div id="thumbs"></div>
     <div id="pageThumbs" hidden></div>
@@ -56,7 +56,7 @@
   <main id="stage" aria-label="Comic reader">
     <div id="art"><img src="sample.webp" alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
     <div id="glass" hidden><img alt="" draggable="false"></div>
-    <button id="exit" title="Exit focus mode (F)" hidden>Exit focus</button>
+    <button id="exit" title="Exit focus mode (F)" aria-keyshortcuts="F" hidden>Exit&nbsp;<u>f</u>ocus</button>
   </main>
   <div id="notice" hidden role="status"><span></span><button id="dismiss">Dismiss</button></div>
   <section id="previewBar" hidden aria-label="Page preview">
@@ -70,7 +70,7 @@
       <button id="pagePrev" aria-label="Previous page" title="Page Up">&lt;</button>
       <button id="jump" title="Jump to page (Ctrl+G)">Page 1 / 1</button>
       <button id="pageNext" aria-label="Next page" title="Page Down">&gt;</button>
-      <button id="preview" title="Preview pages (T)">Preview</button>
+      <button id="preview" title="Preview pages (T)" aria-keyshortcuts="T">Preview <u>T</u></button>
     </div>
     <div class="steps">
       <button id="prev" aria-label="Previous panel">Prev</button>
@@ -78,11 +78,11 @@
       <button id="next" aria-label="Next panel">Next</button>
     </div>
     <div class="zoom">
-      <button id="lens" title="Circular magnifier (Z or middle-click)">Lens</button>
+      <button id="lens" title="Circular magnifier (Z or middle-click)" aria-keyshortcuts="Z">Lens&nbsp;<u>Z</u></button>
       <button id="minus" aria-label="Zoom out">−</button>
       <input id="scale" aria-label="Zoom percentage" title="Enter zoom from 25% to 800%" inputmode="numeric" maxlength="4" value="100%">
       <button id="plus" aria-label="Zoom in">+</button>
-      <button id="fit" title="Reset zoom (0)">Fit</button>
+      <button id="fit" title="Reset zoom (0)" aria-keyshortcuts="0">Fit&nbsp;<u>0</u></button>
     </div>
   </footer>
   <dialog id="jumpDialog" aria-label="Jump to page">
@@ -108,6 +108,7 @@
       <dt>← → or wheel</dt><dd>Step through the comic</dd>
       <dt>Space</dt><dd>Tap to advance, hold to peek</dd>
       <dt>G · F</dt><dd>Switch views · Focus</dd>
+      <dt>Esc</dt><dd>Close the current tool or return to Full page</dd>
       <dt>P · T</dt><dd>Pages sidebar · Preview strip</dd>
       <dt>Page Up / Down</dt><dd>Change pages</dd>
       <dt>Ctrl+G · Backspace</dt><dd>Jump to page · Back to reading</dd>

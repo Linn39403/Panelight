@@ -692,10 +692,36 @@ fn thumbnail(
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+// &Focus underlines the initial. A trailing hint such as "Home &Ctrl+H"
+// underlines the entire combination so its modifier is unambiguous.
+fn key_label(ui: &Ui, label: &str, active: bool) -> WidgetText {
+    let color = if active { INK } else { Color32::WHITE };
+    let Some((prefix, rest)) = label.split_once('&') else {
+        return RichText::new(label).color(color).into();
+    };
+    let (key, suffix) = if prefix.is_empty() {
+        rest.split_at(rest.chars().next().map_or(0, char::len_utf8))
+    } else {
+        (rest, "")
+    };
+    let mut job = text::LayoutJob::default();
+    let format = TextFormat::simple(TextStyle::Button.resolve(ui.style()), color);
+    job.append(prefix, 0., format.clone());
+    let mut hint = format.clone();
+    if key.len() > 1 {
+        hint.font_id.size = 12.;
+        if !active {
+            hint.color = MUTED;
+        }
+    }
+    hint.underline = Stroke::new(1., hint.color);
+    job.append(key, 0., hint);
+    job.append(suffix, 0., format);
+    job.into()
+}
+
 fn mode(ui: &mut Ui, label: &str, active: bool) -> bool {
-    let mut button =
-        Button::new(RichText::new(label).color(if active { INK } else { Color32::WHITE }))
-            .corner_radius(7);
+    let mut button = Button::new(key_label(ui, label, active)).corner_radius(7);
     if active {
         button = button.fill(GOLD)
     }
@@ -706,10 +732,17 @@ impl Reader {
     fn header(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal_centered(|ui| {
-            let compact = ui.available_width() < 900. && self.book.is_some();
+            let compact = ui.available_width() < 1040. && self.book.is_some();
             if compact {
-                ui.spacing_mut().button_padding.x = 8.;
+                ui.spacing_mut().button_padding.x = 6.;
+                ui.spacing_mut().item_spacing.x = 6.;
             }
+            let sep = if compact { "\n" } else { "  " };
+            let cmd = if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            };
             let (icon, _) = ui.allocate_exact_size(vec2(28., 24.), Sense::hover());
             for (x, y, w, h) in [(5., 1., 10., 22.), (18., 1., 10., 10.), (15., 14., 10., 9.)] {
                 let pts = [
@@ -736,16 +769,22 @@ impl Reader {
             ui.add_space(8.);
             if self.book.is_some()
                 && ui
-                    .button("Home")
-                    .on_hover_text("Recently opened · Ctrl+H")
+                    .button(key_label(ui, &format!("Home{sep}&{cmd}+H"), false))
+                    .on_hover_text("Recently opened")
                     .clicked()
             {
                 self.go_home();
             }
-            if ui.button("Open file").on_hover_text("Ctrl+O").clicked() {
+            if ui
+                .button(key_label(ui, &format!("Open file{sep}&{cmd}+O"), false))
+                .clicked()
+            {
                 self.pick(&ctx, false)
             }
-            if ui.button("Folder").on_hover_text("Ctrl+Shift+O").clicked() {
+            if ui
+                .button(key_label(ui, &format!("Folder{sep}&{cmd}+Shift+O"), false))
+                .clicked()
+            {
                 self.pick(&ctx, true)
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -770,15 +809,15 @@ impl Reader {
                     self.recenter();
                 }
                 ui.add_space(4.);
-                if mode(ui, "Guided", self.guided) {
+                if mode(ui, "&Guided", self.guided) {
                     self.select(self.panel);
                 }
-                if mode(ui, "Full page", !self.guided) {
+                if mode(ui, &format!("Full page{sep}&Esc"), !self.guided) {
                     self.guided = false;
                     self.recenter();
                 }
                 if ui
-                    .button("Focus")
+                    .button(key_label(ui, "&Focus", false))
                     .on_hover_text("Hide controls · F\nEsc or right-click to return")
                     .clicked()
                 {
@@ -793,11 +832,11 @@ impl Reader {
     fn strip(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 10.;
-            if mode(ui, "Panels", !self.pages_tab) {
+            if mode(ui, "&Panels", !self.pages_tab) {
                 self.pages_tab = false;
                 self.reveal_panel = true;
             }
-            if mode(ui, "Pages", self.pages_tab) {
+            if mode(ui, "&Pages", self.pages_tab) {
                 self.pages_tab = true;
                 self.reveal_page = true;
             }
@@ -859,7 +898,10 @@ impl Reader {
         if self.filmstrip.is_none()
             && !self.current.panels.is_empty()
             && ui
-                .add_sized([144., 32.], Button::new("Edit panels"))
+                .add_sized(
+                    [144., 32.],
+                    Button::new(key_label(ui, "&Edit panels", false)),
+                )
                 .on_hover_text("Split, merge or reorder panels · E")
                 .clicked()
         {
@@ -977,6 +1019,10 @@ impl Reader {
         let count = self.book.as_ref().map_or(0, |book| book.len);
         let p = (self.page + 1).min(count);
         ui.horizontal_centered(|ui| {
+            if ui.available_width() < 860. {
+                ui.spacing_mut().button_padding.x = 7.;
+                ui.spacing_mut().item_spacing.x = 5.;
+            }
             if ui
                 .add_enabled(p > 1, Button::new("<"))
                 .on_hover_text("Previous page · PgUp")
@@ -992,7 +1038,7 @@ impl Reader {
             {
                 self.step(&ctx, true, true)
             }
-            if mode(ui, "Preview", self.filmstrip.is_some()) {
+            if mode(ui, "Preview  &T", self.filmstrip.is_some()) {
                 self.toggle_strip();
             }
             let n = self.current.panels.len();
@@ -1028,7 +1074,11 @@ impl Reader {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Fit").on_hover_text("Reset zoom · 0").clicked() {
+                if ui
+                    .button(key_label(ui, "Fit &0", false))
+                    .on_hover_text("Reset zoom · 0")
+                    .clicked()
+                {
                     self.fit()
                 }
                 if ui
@@ -1279,486 +1329,4 @@ impl eframe::App for Reader {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture(ctx: &Context) -> Reader {
-        let mut reader = Reader::new();
-        let book = Book::open(std::path::Path::new("tests/fixtures/pages.cbr")).unwrap();
-        reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
-        reader.load(ctx, 0, false);
-        reader
-    }
-
-    #[test]
-    fn space_tap_advances_but_hold_repeat_and_blur_do_not() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.current.panels = vec![[0, 0, 20, 20], [20, 0, 40, 20], [40, 0, 60, 20]];
-        let mut frame = |time, pressed: Option<bool>, focused, expected| {
-            let mut input = RawInput {
-                time: Some(time),
-                focused,
-                ..Default::default()
-            };
-            if let Some(pressed) = pressed {
-                input.events.push(Event::Key {
-                    key: Key::Space,
-                    physical_key: Some(Key::Space),
-                    pressed,
-                    repeat: false,
-                    modifiers: Modifiers::NONE,
-                });
-            }
-            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
-                .drop_without_applying_deltas();
-            assert_eq!(reader.panel, expected);
-            reader.peek_at
-        };
-        frame(0., Some(true), true, 0);
-        frame(0.10, Some(false), true, 1);
-        let deadline = frame(0.2, Some(true), true, 1);
-        assert_eq!(frame(0.7, Some(true), true, 1), deadline);
-        assert_eq!(frame(0.75, Some(false), true, 1), None);
-        frame(1., Some(true), true, 1);
-        assert_eq!(frame(1.05, None, false, 1), None);
-        frame(1.1, Some(false), true, 1);
-    }
-
-    #[test]
-    fn bookmark_restores_direction_and_clamps_ready_or_pending_panels() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        let panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
-        reader.ahead.panels = panels.clone();
-        let mark = Position {
-            page: 1,
-            panel: 4,
-            rtl: true,
-            guided: true,
-        };
-        reader.visit_bookmark(&ctx, mark);
-        assert_eq!((reader.page, reader.panel), (1, 1));
-        assert_eq!(reader.current.panels[0], panels[1]);
-        reader.visit_bookmark(&ctx, Position { page: 0, ..mark });
-        assert_eq!(reader.panel, 4);
-        reader.display(Page {
-            panels,
-            ..Default::default()
-        });
-        assert_eq!(reader.panel, 1);
-        reader.visit_bookmark(
-            &ctx,
-            Position {
-                page: 0,
-                guided: false,
-                rtl: false,
-                panel: 0,
-            },
-        );
-        assert!(!reader.guided && !reader.rtl);
-        assert_eq!(reader.current.panels[0], [0, 0, 20, 20]);
-    }
-
-    #[test]
-    fn home_leaves_the_reader_and_ignores_late_pages() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.toggle_strip();
-        reader.go_home();
-        reader.receive();
-        assert!(reader.book.is_none());
-        assert!(reader.filmstrip.is_none());
-        assert!(reader.current.texture.is_none() && reader.ahead.texture.is_none());
-    }
-
-    #[test]
-    fn preview_edge_scroll_waits_then_stops_on_exit_or_at_the_end() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.toggle_strip();
-        for (time, x, expected) in [
-            (0.0, None, 0),
-            (0.1, Some(990.), 0),
-            (0.25, Some(500.), 0),
-            (0.6, None, 0),
-            (0.7, Some(990.), 0),
-            (1.1, None, 1),
-            (1.2, Some(10.), 1),
-            (1.6, None, 0),
-        ] {
-            let mut input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 600.))),
-                time: Some(time),
-                focused: true,
-                ..Default::default()
-            };
-            if let Some(x) = x {
-                input.events.push(Event::PointerMoved(pos2(x, 490.)));
-            }
-            ctx.run_ui(input, |ui| reader.show_filmstrip(ui))
-                .drop_without_applying_deltas();
-            assert_eq!(reader.filmstrip, Some(expected), "at {time}");
-            assert_eq!(reader.page, 0);
-        }
-        assert!(reader.edge_scroll.is_none());
-    }
-
-    #[test]
-    fn preview_is_separate_from_the_reading_position() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.rtl = true;
-        reader.panel = 2;
-        reader.toggle_strip();
-        for (key, expected) in [
-            (Key::ArrowRight, 0),
-            (Key::ArrowLeft, 1),
-            (Key::PageUp, 0),
-            (Key::PageDown, 1),
-        ] {
-            let mut input = RawInput::default();
-            input.events.push(Event::Key {
-                key,
-                physical_key: Some(key),
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            });
-            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
-                .drop_without_applying_deltas();
-            assert_eq!(reader.filmstrip, Some(expected));
-        }
-        reader.toggle_strip();
-        assert_eq!((reader.page, reader.panel), (0, 2));
-        reader.toggle_strip();
-        reader.commit_preview(&ctx, 0);
-        assert_eq!(reader.panel, 2);
-        reader.toggle_strip();
-        reader.commit_preview(&ctx, 1);
-        assert_eq!((reader.page, reader.panel), (1, 0));
-        assert_eq!(reader.filmstrip, None);
-    }
-
-    #[test]
-    fn extra_detail_tracks_the_view_without_changing_panels_or_lookahead() {
-        let ctx = Context::default();
-        let frame = |reader: &mut Reader| {
-            let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 600.))),
-                max_texture_side: Some(4096),
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| reader.canvas(ui))
-                .drop_without_applying_deltas();
-        };
-        let settle = |reader: &mut Reader| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while reader.book.as_ref().unwrap().loading {
-                reader.receive();
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        let mut reader = Reader::new();
-        frame(&mut reader);
-        let path = std::env::temp_dir().join(format!("panelight-zoom-{}.bmp", std::process::id()));
-        image::RgbImage::new(2560, 320).save(&path).unwrap();
-        let book = Book::Images(vec![path.clone(), path.clone()]);
-        reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
-        reader.load(&ctx, 0, false);
-        settle(&mut reader);
-        reader.guided = false;
-        frame(&mut reader);
-        assert_eq!(reader.current.texture.as_ref().unwrap().size(), [2048, 256]);
-        assert!(!reader.book.as_ref().unwrap().loading);
-        reader.zoom = 0.1;
-        reader.pan = vec2(80., 50.);
-        frame(&mut reader);
-        assert_eq!((reader.zoom, reader.pan), (0.25, Vec2::ZERO));
-        reader.fit();
-        assert_eq!(reader.zoom, 1.);
-        let ahead = reader.ahead.texture.as_ref().unwrap().id();
-        let panels = reader.current.panels.clone();
-        reader.zoom = 4.;
-        frame(&mut reader);
-        settle(&mut reader);
-        assert_eq!(reader.current.detail.as_ref().unwrap().size(), [2560, 320]);
-        assert_eq!(reader.current.panels, panels);
-        assert_eq!(reader.ahead.texture.as_ref().unwrap().id(), ahead);
-        reader.fit();
-        frame(&mut reader);
-        assert!(reader.current.detail.is_none());
-        reader.load(&ctx, 1, false);
-        reader.current.panels = vec![[0, 0, 200, 200]];
-        reader.select(0);
-        frame(&mut reader);
-        settle(&mut reader);
-        assert!(reader.current.detail.is_some());
-        reader.load(&ctx, 0, false);
-        settle(&mut reader);
-        assert!(reader.ahead.detail.is_none());
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn typing_zoom_does_not_trigger_reader_shortcuts() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.zoom = 1.5;
-        reader.zoom_edit = Some(String::new());
-        ctx.memory_mut(|m| m.request_focus(Id::new("zoom-percent")));
-        for (key, text, expected) in [
-            (Key::Num0, "80%", 1.5),
-            (Key::Enter, "", 0.8),
-            (Key::Escape, "", 0.8),
-        ] {
-            if key == Key::Escape {
-                reader.zoom_edit = Some("200".into());
-            }
-            let mut input = RawInput::default();
-            input.events.push(Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            });
-            if !text.is_empty() {
-                input.events.push(Event::Text(text.into()));
-            }
-            ctx.run_ui(input, |ui| {
-                reader.keys(ui.ctx());
-                reader.zoom_control(ui);
-            })
-            .drop_without_applying_deltas();
-            assert_eq!(reader.zoom, expected);
-            assert!(reader.guided);
-        }
-        assert!(reader.zoom_edit.is_none());
-    }
-
-    #[test]
-    fn navigation_preserves_zoom_and_recenters_the_art() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.current.panels = vec![[0, 0, 20, 20], [20, 0, 40, 20]];
-        for zoom in [0.8, 2.] {
-            reader.zoom = zoom;
-            reader.pan = vec2(10., 20.);
-            reader.select(1);
-            assert_eq!((reader.zoom, reader.pan), (zoom, Vec2::ZERO));
-            reader.pan = vec2(-10., 20.);
-            reader.step(&ctx, true, true);
-            assert_eq!(
-                (reader.page, reader.zoom, reader.pan),
-                (1, zoom, Vec2::ZERO)
-            );
-            reader.step(&ctx, false, true);
-            assert_eq!((reader.page, reader.zoom), (0, zoom));
-        }
-        reader.fit();
-        assert_eq!(reader.zoom, 1.);
-    }
-
-    #[test]
-    fn prepared_page_is_promoted_without_another_request() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !reader.ahead.ready() {
-            reader.receive();
-            assert!(std::time::Instant::now() < deadline, "lookahead timed out");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert_eq!(reader.page, 0);
-        let id = reader.ahead.texture.as_ref().unwrap().id();
-        let panels = reader.ahead.panels.clone();
-        assert!(!panels.is_empty());
-        reader.zoom = 0.8;
-        reader.step(&ctx, true, false);
-        assert_eq!(reader.page, 1);
-        assert_eq!(reader.zoom, 0.8);
-        assert_eq!(reader.current.texture.as_ref().unwrap().id(), id);
-        assert_eq!(reader.current.panels, panels);
-        assert!(!reader.book.as_ref().unwrap().loading);
-        assert!(reader.ahead.texture.is_none());
-    }
-
-    #[test]
-    fn wheel_moves_one_panel_and_respects_zoom_and_direction() {
-        let ctx = Context::default();
-        let mut reader = Reader::new();
-        reader.current.panels = vec![[0, 0, 40, 40], [40, 0, 80, 40], [80, 0, 120, 40]];
-        ctx.run_ui(RawInput::default(), |_| {})
-            .drop_without_applying_deltas();
-        for (rtl, lines, modifiers, expected) in [
-            (false, -1., Modifiers::NONE, 1),
-            (false, 1., Modifiers::CTRL, 1),
-            (false, 1., Modifiers::NONE, 0),
-            (true, 1., Modifiers::NONE, 1),
-            (true, -1., Modifiers::NONE, 0),
-        ] {
-            reader.rtl = rtl;
-            let mut input = RawInput::default();
-            input.events.push(Event::PointerMoved(pos2(100., 100.)));
-            input.events.push(Event::MouseWheel {
-                unit: MouseWheelUnit::Line,
-                delta: vec2(0., lines),
-                phase: TouchPhase::Move,
-                modifiers,
-            });
-            ctx.run_ui(input, |ui| reader.wheel(ui))
-                .drop_without_applying_deltas();
-            assert_eq!(reader.panel, expected);
-        }
-    }
-
-    #[test]
-    fn arrow_keys_follow_reading_direction() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        reader.current.panels = vec![[0, 0, 50, 50], [55, 0, 100, 50]];
-        for (rtl, key, expected) in [
-            (false, Key::ArrowRight, 1),
-            (false, Key::ArrowLeft, 0),
-            (true, Key::ArrowLeft, 1),
-            (true, Key::ArrowRight, 0),
-        ] {
-            reader.rtl = rtl;
-            let mut input = RawInput::default();
-            input.events.push(Event::Key {
-                key,
-                physical_key: Some(key),
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            });
-            ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
-                .drop_without_applying_deltas();
-            assert_eq!(reader.panel, expected);
-        }
-    }
-
-    #[test]
-    fn manual_order_survives_direction_changes_and_redisplay() {
-        let ctx = Context::default();
-        let mut reader = Reader::new();
-        let custom = vec![[10, 0, 20, 10], [0, 0, 10, 10], [0, 10, 20, 20]];
-        reader.layouts.insert(
-            0,
-            progress::Layout {
-                size: [20, 20],
-                panels: custom.clone(),
-            },
-        );
-        reader.display(Page {
-            texture: Some(previews::texture(&ctx, &image::RgbImage::new(20, 20))),
-            panels: vec![[0, 0, 10, 20], [10, 0, 20, 20]],
-            ..Default::default()
-        });
-        assert_eq!(reader.current.panels, custom);
-        reader.rtl = true;
-        reader.order_automatic();
-        assert_eq!(reader.current.panels, custom);
-        assert_eq!(
-            reader.current.automatic.as_ref().unwrap()[0],
-            [10, 0, 20, 20]
-        );
-        let page = std::mem::take(&mut reader.current);
-        reader.display(page);
-        assert_eq!(reader.current.panels, custom);
-    }
-
-    #[test]
-    fn return_restores_one_view_after_preview_or_bookmark() {
-        let ctx = Context::default();
-        let mut reader = fixture(&ctx);
-        let page = || Page {
-            texture: Some(previews::texture(&ctx, &image::RgbImage::new(40, 20))),
-            panels: vec![[0, 0, 20, 20], [20, 0, 40, 20]],
-            ..Default::default()
-        };
-        reader.display(page());
-        reader.select(1);
-        reader.zoom = 2.;
-        reader.pan = vec2(5., -10.);
-        let start = reader.position().unwrap();
-        reader.commit_preview(&ctx, 1);
-        reader.fit();
-        reader.return_to_view(&ctx);
-        reader.display(page());
-        assert_eq!(reader.position(), Some(start));
-        assert_eq!((reader.zoom, reader.pan), (2., vec2(5., -10.)));
-        assert!(reader.before_jump.is_none());
-        reader.visit_bookmark(
-            &ctx,
-            Position {
-                panel: 0,
-                rtl: true,
-                guided: false,
-                ..start
-            },
-        );
-        reader.step(&ctx, true, true);
-        reader.return_to_view(&ctx);
-        reader.display(page());
-        assert_eq!(reader.position(), Some(start));
-    }
-
-    #[test]
-    fn panel_boundaries() {
-        let ctx = Context::default();
-        let mut reader = Reader::new();
-        reader.panel = usize::MAX;
-        reader.display(Page {
-            panels: vec![[0, 0, 50, 50], [55, 0, 100, 50]],
-            ..Default::default()
-        });
-        assert!(reader.error.is_none());
-        assert_eq!(reader.panel, 1);
-        reader.step(&ctx, true, false);
-        assert_eq!(reader.panel, 1);
-        reader.step(&ctx, false, false);
-        assert_eq!(reader.panel, 0);
-    }
-
-    #[test]
-    fn pointer_zoom_preserves_the_target_and_respects_limits() {
-        let ctx = Context::default();
-        let mut reader = Reader::new();
-        reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 100)));
-        reader.current.panels = vec![[100, 0, 200, 100]];
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(600., 600.));
-        let offset = vec2(60., -40.);
-        let frame = |reader: &mut Reader, event| {
-            let input = RawInput {
-                screen_rect: Some(screen),
-                events: vec![Event::PointerMoved(screen.center() + offset), event],
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| reader.canvas(ui))
-                .drop_without_applying_deltas();
-        };
-        frame(&mut reader, Event::Zoom(1.));
-        for (factor, zoom) in [(2., 2.), (10., MAX_ZOOM), (0.5, 4.)] {
-            frame(&mut reader, Event::Zoom(factor));
-            assert_eq!(reader.zoom, zoom);
-            assert_eq!((offset - reader.pan) / zoom, offset);
-        }
-        frame(&mut reader, Event::Zoom(0.01));
-        assert_eq!((reader.zoom, reader.pan), (MIN_ZOOM, Vec2::ZERO));
-        reader.fit();
-        frame(
-            &mut reader,
-            Event::MouseWheel {
-                unit: MouseWheelUnit::Line,
-                delta: vec2(0., 1.),
-                phase: TouchPhase::Move,
-                modifiers: Modifiers::CTRL,
-            },
-        );
-        assert!(reader.zoom > 1.);
-        assert!(((offset - reader.pan) / reader.zoom - offset).length() < 0.001);
-    }
-}
+mod tests;

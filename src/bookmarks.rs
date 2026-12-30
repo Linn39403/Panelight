@@ -77,17 +77,23 @@ impl Reader {
         let position = self.position();
         let active = position.is_some_and(|p| self.marked(p));
         ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 7.;
             let label = if active {
                 "Remove bookmark"
             } else {
                 "Add bookmark"
             };
             let response = ui
-                .add_enabled(position.is_some(), Button::new("").min_size(vec2(34., 32.)))
+                .add_enabled(
+                    position.is_some(),
+                    Button::new("")
+                        .right_text(RichText::new("B").underline())
+                        .min_size(vec2(46., 32.)),
+                )
                 .on_hover_text(format!("{label} · B"));
             response
                 .widget_info(|| WidgetInfo::labeled(WidgetType::Button, position.is_some(), label));
-            let c = response.rect.center();
+            let c = response.rect.center() - vec2(9., 0.);
             let points =
                 [(-6., -8.), (6., -8.), (6., 8.), (0., 4.), (-6., 8.)].map(|(x, y)| c + vec2(x, y));
             let color = if active {
@@ -114,7 +120,7 @@ impl Reader {
                 self.toggle_bookmark(ui.ctx(), p);
             }
             if ui
-                .add_sized([101., 32.], Button::new("Bookmarks"))
+                .add_sized([89., 32.], Button::new("Bookmarks"))
                 .on_hover_text("Show bookmarks · Ctrl+B")
                 .clicked()
             {

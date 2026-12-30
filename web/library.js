@@ -155,8 +155,12 @@ const library = (() => {
     const actions = add(box, "div");
     actions.className = "library-actions";
     const open = fn => () => { box.close(); fn(); };
-    add(actions, "button", "Open file", open(() => el("file").click()));
-    add(actions, "button", "Folder", open(() => el("folder").click()));
+    for (const id of ["open","openFolder"]) {
+      const button = el(id).cloneNode(true);
+      button.removeAttribute("id");
+      button.onclick = open(() => el(id).click());
+      actions.append(button);
+    }
     add(actions, "button", "Read sample", open(sample));
     if (!recent.length) {
       add(box, "p", "Open a comic or folder to see its cover here. Reopen the same file later to resume reading.");

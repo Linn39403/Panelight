@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Page turns and thumbnails can decode in parallel. ZIP and tar readers reserve up to 4 MiB for each entry before reading it. Transparent pages are composited onto white in place before resizing.
+- Lite and AI check for overlapping dialogue on a grayscale preview. Web Lite skips the intermediate RGB copy, and AI reuses its model input buffer.
+- Desktop PDFs have the same 256 MiB file limit as web PDFs. The desktop page worker reuses PDF rendering resources for consecutive renders of the same page.
+- Next volume follows file symlinks. Concurrent saves use distinct temporary files. New Windows installs use AppData for settings and reading history.
+- Desktop Lite, AI and the web reader underline keyboard shortcuts on buttons, including the full combinations for Home, Open file and Folder. The web Home dialog now accepts the file and folder shortcuts.
 - The web reader now uses Lite’s toolbar, panel and page sidebar, preview strip, zoom controls, circular lens, focus mode and panel editor. It supports right-to-left reading, bookmarks, resume and recent covers in the current tab.
 - The browser opens image folders, multiple volumes and PDFs locally. The PDF renderer downloads only when needed. The worker prepares one page ahead and generates thumbnails on demand.
 - Lite and AI check for dialogue across aligned rows. When a speech balloon covers the gap, guided reading can keep it whole with the panel below.

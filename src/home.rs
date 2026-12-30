@@ -11,7 +11,7 @@ struct Cover {
 
 fn cover(ctx: &Context, path: &Path) -> Cover {
     let title = Book::title(path);
-    if let Ok(mut book) = Book::open(path) {
+    if let Ok(book) = Book::open(path) {
         let saved = Progress::open(path).read();
         let page = saved.map_or(0, |p| p.page).min(book.len() - 1) + 1;
         let mut status = format!("Page {page} / {}", book.len());
@@ -21,6 +21,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
         return Cover {
             title,
             image: book
+                .reader()
                 .thumbnail(0)
                 .ok()
                 .map(|img| previews::texture(ctx, &img)),
