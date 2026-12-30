@@ -5,7 +5,8 @@ const phone = matchMedia("(max-width: 820px) and (orientation: portrait)");
 let page, panels, automatic, normalOrder, reverseOrder, buttons;
 let book, pending, imageUrl, number = 1, total = 1, beforeJump;
 let index = 0, full = phone.matches, rtl = false, showingPages = false;
-let zoom = 1, x = 0, y = 0, drag, peek = false, timer, lastWheel = -Infinity;
+let zoom = 1, fitWidth = false, sidebarOpen = true, x = 0, y = 0, drag, peek = false, timer, lastWheel = -Infinity;
+let dim = 0, warmth = 0;
 let lens = false, diameter = 320, power = 2, pointer;
 const pressed = (id, on) => el(id).setAttribute("aria-pressed", on);
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -17,8 +18,8 @@ if (/Mac|iPhone|iPad/.test(navigator.platform)) {
 }
 
 // One image for all views. Boxes use Lite's original page coordinates.
-function crop(node, [l,t,r,b], w, h, factor = 1) {
-  const k = Math.min(w / (r-l), h / (b-t)) * factor;
+function crop(node, [l,t,r,b], w, h, factor = 1, widthOnly = false) {
+  const k = (widthOnly ? w / (r-l) : Math.min(w / (r-l), h / (b-t))) * factor;
   node.style.width = (r-l)*k + "px";
   node.style.height = (b-t)*k + "px";
   Object.assign(node.firstElementChild.style, {
@@ -41,11 +42,12 @@ function draw() {
   const pad = stage.clientWidth < 700 ? 16 : 48;
   const w = Math.max(1, stage.clientWidth-pad), h = Math.max(1, stage.clientHeight-pad);
   const box = full || peek ? page : panels[index];
-  const k = crop(art, box, w, h, peek ? 1 : zoom);
-  const bound = (n, limit) => Math.sign(n) * Math.min(Math.abs(n), Math.max(0, limit/2));
+  const k = crop(art, box, w, h, peek ? 1 : zoom, !peek && fitWidth);
+  const edgePad = zoom > 1 ? [w * 0.2, h * 0.2] : [0, 0];
+  const bound = (n, limit, extra) => Math.sign(n) * Math.min(Math.abs(n), Math.max(0, limit/2) + extra);
   if (!peek) {
-    x = bound(x, (box[2]-box[0])*k-w);
-    y = bound(y, (box[3]-box[1])*k-h);
+    x = bound(x, (box[2]-box[0])*k-w, Math.min(edgePad[0], (box[2]-box[0])*k/2));
+    y = bound(y, (box[3]-box[1])*k-h, Math.min(edgePad[1], (box[3]-box[1])*k/2));
   }
   art.style.transform = "translate(-50%,-50%) translate("+(peek ? 0 : x)+"px,"+(peek ? 0 : y)+"px)";
   const outline = el("outline");
@@ -94,14 +96,21 @@ function render() {
   pressed("guided",!full);
   pressed("full",full);
   document.body.classList.toggle("full",full);
-  el("direction").textContent = rtl ? "Right to left" : "Left to right";
+  el("direction").textContent = rtl ? "RTL" : "LTR";
   el("prev").disabled = number === 1 && (full || index === 0);
   el("next").disabled = number === total && (full || index === panels.length-1);
-  el("count").textContent = full ? "Page " + number + " / " + total : "Panel " + (index+1) + " / " + panels.length;
+  el("count").textContent = full ? number + " / " + total : (index+1) + " / " + panels.length;
   el("scale").value = Math.round(zoom*100) + "%";
   el("minus").disabled = zoom <= 0.25;
   el("plus").disabled = zoom >= 8;
-  el("jump").textContent = "Page " + number + " / " + total;
+  el("jump").textContent = number + " / " + total;
+  const scrub = el("scrubber");
+  scrub.hidden = total <= 1;
+  scrub.max = total;
+  scrub.value = number;
+  const fp = el("focusProgress").firstElementChild;
+  const frac = !full && panels.length ? (index + 1) / panels.length : 1;
+  fp.style.width = Math.min(100, ((number - 1 + frac) / total) * 100) + "%";
   el("pagePrev").disabled = number === 1;
   el("pageNext").disabled = number === total;
   el("back").hidden = !beforeJump;
@@ -332,7 +341,40 @@ function changeDirection() {
   if (pending) return;
   restoreView({rtl:!rtl,index:0});
 }
-function fit() { x = y = 0; setZoom(1); }
+function fit() { fitWidth = false; x = y = 0; setZoom(1); }
+function setFitWidth() { fitWidth = true; x = 0; y = 1e9; setZoom(1); }
+function toggleSidebar() {
+  sidebarOpen = !sidebarOpen;
+  document.body.classList.toggle("no-sidebar", !sidebarOpen);
+  el("sidebarToggle").textContent = sidebarOpen ? "◧" : "□";
+  resize();
+}
+function applyTint() {
+  const layers = [];
+  if (dim > 0) layers.push(`rgba(0,0,0,${dim})`);
+  if (warmth > 0) layers.push(`rgba(255,168,64,${warmth})`);
+  el("tintOverlay").style.background = layers.length ? layers.map(c => `linear-gradient(${c},${c})`).join(",") : "none";
+  el("dimRange").value = Math.round(dim * 100);
+  el("dimVal").textContent = Math.round(dim * 100) + "%";
+  el("warmRange").value = Math.round(warmth * 100);
+  el("warmVal").textContent = Math.round(warmth * 100) + "%";
+  el("resetTint").hidden = !(dim > 0 || warmth > 0);
+  try { localStorage.setItem("panelight.tint", `${dim.toFixed(2)} ${warmth.toFixed(2)}`); } catch {}
+}
+el("dimRange").oninput = e => { dim = Number(e.target.value) / 100; applyTint(); };
+el("warmRange").oninput = e => { warmth = Number(e.target.value) / 100; applyTint(); };
+el("resetTint").onclick = () => { dim = 0; warmth = 0; applyTint(); };
+try {
+  const savedTint = localStorage.getItem("panelight.tint");
+  if (savedTint) {
+    const [d, w] = savedTint.split(/\s+/).map(Number);
+    if (Number.isFinite(d) && Number.isFinite(w)) { dim = clamp(d, 0, 0.65); warmth = clamp(w, 0, 0.35); applyTint(); }
+  }
+} catch {}
+el("scrubber").oninput = e => {
+  const n = Number(e.target.value);
+  if (n !== number) jump(n);
+};
 function background(color) {
   document.documentElement.style.setProperty("--reading",color);
   el("customColor").value = color;
@@ -373,7 +415,7 @@ for (const button of document.querySelectorAll("[data-close]")) {
   button.onclick = () => button.closest("dialog").close();
 }
 const actions = {
-  home:()=>modal(library.home), open:()=>el("file").click(), openFolder:()=>el("folder").click(),
+  home:()=>modal(library.home), sidebarToggle:toggleSidebar, open:()=>el("file").click(), openFolder:()=>el("folder").click(),
   guided:()=>select(index), full:()=>select(index,true), focus:focusMode, exit:focusMode,
   direction:changeDirection, settings:()=>modal(settings),
   help:()=>{el("settingsDialog").close(); el("helpDialog").showModal();},
@@ -500,13 +542,16 @@ window.onkeydown = e => {
   if (timer) return;
   const action = {
     pagedown:actions.pageNext,pageup:actions.pagePrev,
+    tab:toggleSidebar,
+    arrowup:()=>{ if (zoom > 1 || fitWidth) { y += 120; draw(); } },
+    arrowdown:()=>{ if (zoom > 1 || fitWidth) { y -= 120; draw(); } },
     arrowright:rtl?actions.prev:actions.next,arrowleft:rtl?actions.next:actions.prev,
     g:()=>select(index,!full),f:focusMode,p:()=>sidebar(!showingPages),
     b:actions.bookmark,e:actions.edit,n:nextVolume,backspace:back,
     escape:()=>{if(lens)toggleLens();else if(!el("exit").hidden)focusMode();else select(index,true);},
     z:toggleLens,"[":()=>lens && adjustLens(-1),"]":()=>lens && adjustLens(1),
     "/":()=>{if(lens){diameter=320;power=2;drawLens();}},
-    "0":fit,"+":actions.plus,"=":actions.plus,"-":actions.minus,
+    "0":fit,"1":fit,"2":setFitWidth,"+":actions.plus,"=":actions.plus,"-":actions.minus,
     "?":()=>modal(actions.help)
   }[key];
   if (action) {

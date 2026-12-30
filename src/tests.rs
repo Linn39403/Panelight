@@ -664,3 +664,62 @@ fn zoomed_pan_allows_pulling_boundary_text_inward() {
     assert!(reader.last_max_pan.x > strict_overflow.x);
     assert!(reader.last_max_pan.y > strict_overflow.y);
 }
+
+#[test]
+fn panel_edits_json_round_trips_and_rejects_invalid_bounds() {
+    let mut layouts = progress::Layouts::new();
+    layouts.insert(
+        0,
+        progress::Layout {
+            size: [100, 200],
+            panels: vec![[0, 0, 100, 100], [0, 100, 100, 200]],
+        },
+    );
+    layouts.insert(
+        3,
+        progress::Layout {
+            size: [80, 60],
+            panels: vec![[10, 10, 70, 50]],
+        },
+    );
+    let json = progress::export_layouts_json(&layouts);
+    let parsed = progress::import_layouts_json(&json).unwrap();
+    assert_eq!(parsed, layouts);
+    assert!(
+        progress::import_layouts_json(r#"{"pages":{"0":{"size":[10,10],"panels":[[0,0,20,10]]}}}"#)
+            .is_err()
+    );
+}
+
+#[test]
+fn sidebar_help_and_scroll_mode_toggles() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    let press = |reader: &mut Reader, key: Key| {
+        let mut input = RawInput::default();
+        input.events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+            .drop_without_applying_deltas();
+    };
+    assert!(reader.sidebar_open);
+    press(&mut reader, Key::Tab);
+    assert!(!reader.sidebar_open);
+    press(&mut reader, Key::Tab);
+    assert!(reader.sidebar_open);
+    press(&mut reader, Key::Questionmark);
+    assert!(reader.help_open);
+    press(&mut reader, Key::Escape);
+    assert!(!reader.help_open);
+    reader.guided = false;
+    press(&mut reader, Key::V);
+    assert!(reader.scroll_mode);
+    assert!(reader.fit_width);
+    press(&mut reader, Key::S);
+    assert!(reader.spread && !reader.scroll_mode);
+}

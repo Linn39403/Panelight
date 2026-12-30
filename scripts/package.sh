@@ -37,6 +37,10 @@ fi
 
 if [[ $platform == Windows-x64 ]]; then
     cp "$release/panelight.exe" "$out/"
+    # Generate a Windows icon alongside the executable if ImageMagick is available.
+    if command -v magick >/dev/null; then
+        magick -background none assets/panelight.svg -define icon:auto-resize=256,128,64,48,32,16 "$out/panelight.ico" || true
+    fi
     # Windows ships bsdtar with ZIP support.
     /c/Windows/System32/tar.exe -a -cf "dist/$name.zip" -C "$(cygpath -w "$stage")" "$name"
 elif [[ $platform == macOS-arm64 ]]; then
@@ -49,6 +53,18 @@ elif [[ $platform == macOS-arm64 ]]; then
     for lib in "$out"/*.dylib; do
         if [[ -f $lib ]]; then mv "$lib" "$app/Contents/MacOS/"; fi
     done
+    icon_entry=""
+    if command -v rsvg-convert >/dev/null && command -v iconutil >/dev/null; then
+        iconset="$stage/Panelight.iconset"
+        mkdir -p "$iconset"
+        for sz in 16 32 128 256 512; do
+            rsvg-convert -w "$sz" -h "$sz" assets/panelight.svg -o "$iconset/icon_${sz}x${sz}.png"
+            rsvg-convert -w $((sz * 2)) -h $((sz * 2)) assets/panelight.svg -o "$iconset/icon_${sz}x${sz}@2x.png"
+        done
+        if iconutil -c icns "$iconset" -o "$app/Contents/Resources/Panelight.icns"; then
+            icon_entry=$'    <key>CFBundleIconFile</key>\n    <string>Panelight</string>'
+        fi
+    fi
     version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
     id_edition=$(printf '%s' "$edition" | tr '[:upper:]' '[:lower:]')
     cat > "$app/Contents/Info.plist" <<EOF
@@ -72,6 +88,7 @@ elif [[ $platform == macOS-arm64 ]]; then
     <string>APPL</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+$icon_entry
 </dict>
 </plist>
 EOF

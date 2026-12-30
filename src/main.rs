@@ -110,6 +110,8 @@ struct Reader {
     volume: volume::Volume,
     before_jump: Option<(Position, f32, Vec2)>,
     bookmarks_open: bool,
+    help_open: bool,
+    sidebar_open: bool,
     focus_mode: bool,
     peek_at: Option<f64>,
     notice: Option<(&'static str, f64)>,
@@ -128,6 +130,7 @@ struct Reader {
     panel: usize,
     guided: bool,
     spread: bool,
+    scroll_mode: bool,
     rtl: bool,
     ai: bool,
     zoom: f32,
@@ -155,6 +158,8 @@ impl Reader {
             volume: volume::Volume::default(),
             before_jump: None,
             bookmarks_open: false,
+            help_open: false,
+            sidebar_open: true,
             focus_mode: false,
             peek_at: None,
             notice: None,
@@ -173,6 +178,7 @@ impl Reader {
             panel: 0,
             guided: true,
             spread: false,
+            scroll_mode: false,
             rtl: false,
             ai: cfg!(feature = "ai") && asset("model/panels.onnx").is_file(),
             zoom: 1.,
@@ -470,6 +476,94 @@ impl Reader {
         self.wheel_delta = 0.;
     }
 
+    fn export_edits(&mut self) {
+        if self.layouts.is_empty() {
+            self.notice = None;
+            self.error = Some("No custom panel edits to export for this comic.".into());
+            return;
+        }
+        let default_name = format!("{}.panelight.json", self.title);
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .add_filter("Panelight edits", &["json"])
+            .save_file()
+            && let Err(e) = std::fs::write(path, progress::export_layouts_json(&self.layouts))
+        {
+            self.error = Some(format!("Could not export panel edits. {e}"));
+        }
+    }
+
+    fn import_edits(&mut self) {
+        let Some(progress) = &self.progress else {
+            return;
+        };
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Panelight edits", &["json"])
+            .pick_file()
+        {
+            match std::fs::read_to_string(path)
+                .and_then(|text| progress::import_layouts_json(&text))
+                .and_then(|layouts| {
+                    progress.replace_layouts(&layouts)?;
+                    Ok(layouts)
+                }) {
+                Ok(layouts) => {
+                    self.layouts = layouts;
+                    let page = std::mem::take(&mut self.current);
+                    self.display(page);
+                }
+                Err(e) => self.error = Some(format!("Could not import panel edits. {e}")),
+            }
+        }
+    }
+
+    fn shortcut_sheet(&mut self, ctx: &Context) {
+        let modal = Modal::new(Id::new("shortcuts"))
+            .frame(Frame::NONE.fill(BAR).inner_margin(20).corner_radius(12))
+            .show(ctx, |ui| {
+                ui.set_width(380.);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Keyboard shortcuts").size(20.).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").on_hover_text("Esc").clicked() {
+                            ui.close();
+                        }
+                    });
+                });
+                ui.separator();
+                Grid::new("shortcut-grid")
+                    .num_columns(2)
+                    .spacing([18., 6.])
+                    .show(ui, |ui| {
+                        for (key, desc) in [
+                            ("← → / Wheel", "Step panels or pan when zoomed"),
+                            ("↑ ↓", "Pan vertically when zoomed"),
+                            ("Space", "Tap to advance · Hold to peek"),
+                            ("PgUp / PgDn", "Previous / next page"),
+                            ("G / Esc", "Toggle Guided & Full page"),
+                            ("S / V", "Spread / Vertical scroll (Full page)"),
+                            ("Tab / P", "Toggle sidebar / Switch Panels & Pages"),
+                            ("F / F11", "Focus mode / Fullscreen"),
+                            ("T / Ctrl+G", "Preview strip / Jump to page"),
+                            ("Backspace", "Return after jump"),
+                            ("B / Ctrl+B", "Toggle / show bookmarks"),
+                            ("E / N", "Edit panels / Next volume"),
+                            ("+ − / 0 1 2", "Zoom / Fit / Fit width"),
+                            ("Z / [ ] / /", "Lens / resize / reset"),
+                            ("Ctrl+O / H", "Open file / Home"),
+                            ("?", "Show this shortcut list"),
+                        ] {
+                            ui.label(RichText::new(key).color(GOLD).strong());
+                            ui.label(desc);
+                            ui.end_row();
+                        }
+                    });
+            });
+        if modal.should_close() {
+            self.help_open = false;
+        }
+    }
+
     fn keys(&mut self, ctx: &Context) {
         if self.volume.visible || self.editor.is_some() {
             return;
@@ -485,10 +579,22 @@ impl Reader {
             self.peek_at = None;
             return;
         }
+        if self.help_open {
+            if ctx.input(|i| i.key_pressed(Key::Escape))
+                || ctx.input(|i| i.key_pressed(Key::Questionmark))
+            {
+                self.help_open = false;
+            }
+            return;
+        }
         if self.bookmarks_open {
             if once(ctx, Key::B, Modifiers::COMMAND) {
                 self.bookmarks_open = false;
             }
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Questionmark)) {
+            self.help_open = true;
             return;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
@@ -591,15 +697,32 @@ impl Reader {
         if once(ctx, Key::Backspace, Modifiers::NONE) {
             self.return_to_view(ctx);
         }
+        if shortcut(Key::Tab) {
+            self.focus_mode = false;
+            self.sidebar_open = !self.sidebar_open;
+        }
         if shortcut(Key::P) {
             self.focus_mode = false;
+            self.sidebar_open = true;
             self.pages_tab = !self.pages_tab;
             self.reveal_page = true;
             self.reveal_panel = true;
         }
         if shortcut(Key::S) && !self.guided {
             self.spread = !self.spread;
+            if self.spread {
+                self.scroll_mode = false;
+            }
             self.recenter();
+        }
+        if shortcut(Key::V) && !self.guided {
+            self.scroll_mode = !self.scroll_mode;
+            if self.scroll_mode {
+                self.spread = false;
+                self.set_fit_width();
+            } else {
+                self.fit();
+            }
         }
         if shortcut(Key::ArrowUp) {
             if self.last_max_pan.y > 0.5 {
@@ -848,13 +971,21 @@ impl Reader {
                 "Ctrl"
             };
             let compact = ui.available_width() < 920. && self.book.is_some();
-            if self.book.is_some()
-                && ui
+            if self.book.is_some() {
+                if ui
                     .button("←")
                     .on_hover_text(format!("Back to recently opened · {cmd}+H"))
                     .clicked()
-            {
-                self.go_home();
+                {
+                    self.go_home();
+                }
+                if ui
+                    .button(if self.sidebar_open { "◧" } else { "□" })
+                    .on_hover_text("Toggle sidebar · Tab")
+                    .clicked()
+                {
+                    self.sidebar_open = !self.sidebar_open;
+                }
             }
             let (icon, _) = ui.allocate_exact_size(vec2(24., 20.), Sense::hover());
             for (x, y, w, h) in [(4., 1., 8., 18.), (14., 1., 8., 8.), (12., 11., 8., 8.)] {
@@ -954,6 +1085,32 @@ impl Reader {
                             .clicked()
                         {
                             self.open_bookmarks();
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui
+                            .button("Export panel edits…")
+                            .on_hover_text("Save custom panel crops to a JSON file")
+                            .clicked()
+                        {
+                            self.export_edits();
+                            ui.close();
+                        }
+                        if ui
+                            .button("Import panel edits…")
+                            .on_hover_text("Load custom panel crops from a JSON file")
+                            .clicked()
+                        {
+                            self.import_edits();
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui
+                            .button("Shortcuts   ?")
+                            .on_hover_text("Show all keyboard shortcuts")
+                            .clicked()
+                        {
+                            self.help_open = true;
                             ui.close();
                         }
                     });
@@ -1268,7 +1425,6 @@ impl Reader {
             }
             let n = self.current.panels.len();
             let current = (self.panel.saturating_add(1)).min(n);
-            ui.add_space((ui.max_rect().center().x - ui.cursor().min.x - 103.).max(0.));
             if self.guided && n > 0 {
                 if ui
                     .add_enabled(current > 1 || p > 1, Button::new("‹"))
@@ -1298,14 +1454,67 @@ impl Reader {
                 {
                     self.step(&ctx, true, false)
                 }
-            } else if !self.guided
-                && ui
+            } else if !self.guided {
+                if ui
                     .add(Button::new("Spread").selected(self.spread))
                     .on_hover_text("Two-page spread · S")
                     .clicked()
-            {
-                self.spread = !self.spread;
-                self.recenter();
+                {
+                    self.spread = !self.spread;
+                    if self.spread {
+                        self.scroll_mode = false;
+                    }
+                    self.recenter();
+                }
+                if ui
+                    .add(Button::new("Scroll").selected(self.scroll_mode))
+                    .on_hover_text("Continuous vertical scroll · V")
+                    .clicked()
+                {
+                    self.scroll_mode = !self.scroll_mode;
+                    if self.scroll_mode {
+                        self.spread = false;
+                        self.set_fit_width();
+                    } else {
+                        self.fit();
+                    }
+                }
+            }
+            // Interactive page scrubber fills the middle gap when wide enough.
+            if count > 1 && ui.available_width() > 360. {
+                let scrub_w = (ui.available_width() - 250.).clamp(80., 280.);
+                let (track_area, scrub) =
+                    ui.allocate_exact_size(vec2(scrub_w, 22.), Sense::click_and_drag());
+                let scrub = scrub
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(format!("Jump to page (1–{count})"));
+                let track = Rect::from_center_size(track_area.center(), vec2(scrub_w, 4.));
+                let t = (p - 1) as f32 / (count - 1) as f32;
+                let painter = ui.painter();
+                painter.rect_filled(track, 2, LINE);
+                painter.rect_filled(
+                    Rect::from_min_size(track.min, vec2(track.width() * t, 4.)),
+                    2,
+                    GOLD,
+                );
+                painter.circle_filled(
+                    pos2(track.left() + track.width() * t, track.center().y),
+                    if scrub.hovered() || scrub.dragged() {
+                        6.
+                    } else {
+                        4.5
+                    },
+                    GOLD,
+                );
+                if (scrub.clicked() || scrub.dragged())
+                    && let Some(pos) = scrub.interact_pointer_pos()
+                {
+                    let ratio = remap_clamp(pos.x, track.x_range(), 0.0..=1.0);
+                    let target = (ratio * (count - 1) as f32).round() as usize;
+                    if target != self.page {
+                        self.jump_to(&ctx, target);
+                    }
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
@@ -1417,10 +1626,16 @@ impl Reader {
         let spread_tex = (!self.guided && self.spread)
             .then_some(self.ahead.texture.as_ref())
             .flatten();
+        let scroll_tex = (!self.guided && self.scroll_mode)
+            .then_some(self.ahead.texture.as_ref())
+            .flatten();
         let spread_gap = 4.;
         let content_size = if let Some(next_tex) = spread_tex {
             let ns = next_tex.size_vec2();
             vec2(size.x + ns.x * (size.y / ns.y), size.y)
+        } else if let Some(next_tex) = scroll_tex {
+            let ns = next_tex.size_vec2();
+            vec2(size.x, size.y + ns.y * (size.x / ns.x))
         } else {
             focus.size()
         };
@@ -1501,11 +1716,36 @@ impl Reader {
                 .image(left_id, left_rect, full_uv, Color32::WHITE);
             ui.painter()
                 .image(right_id, right_rect, full_uv, Color32::WHITE);
+        } else if let Some(next_tex) = scroll_tex {
+            let full_uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+            let cur_h = size.y * scale;
+            let top_rect = Rect::from_min_size(dest.min, vec2(dest.width(), cur_h));
+            let bot_rect = Rect::from_min_size(
+                pos2(dest.min.x, dest.min.y + cur_h + 2.),
+                vec2(dest.width(), dest.height() - cur_h),
+            );
+            ui.painter().image(id, top_rect, full_uv, Color32::WHITE);
+            ui.painter()
+                .image(next_tex.id(), bot_rect, full_uv, Color32::WHITE);
         } else {
             ui.painter().image(id, dest, uv, Color32::WHITE);
             if let Some(at) = lens_at {
                 self.lens.paint(ui, at, id, dest, uv);
             }
+        }
+        // Subtle reading comfort dim / warm night tint overlay.
+        if self.settings.dim > 0. {
+            let alpha = (self.settings.dim * 255.).round() as u8;
+            ui.painter()
+                .rect_filled(view, 0, Color32::from_rgba_unmultiplied(0, 0, 0, alpha));
+        }
+        if self.settings.warmth > 0. {
+            let alpha = (self.settings.warmth * 255.).round() as u8;
+            ui.painter().rect_filled(
+                view,
+                0,
+                Color32::from_rgba_unmultiplied(255, 168, 64, alpha),
+            );
         }
         if response.double_clicked() {
             if self.guided {
@@ -1581,7 +1821,7 @@ impl eframe::App for Reader {
         if self.filmstrip.is_some() {
             self.show_filmstrip(ui);
         }
-        if !self.focus_mode {
+        if !self.focus_mode && self.sidebar_open {
             Panel::left("panels")
                 .exact_size(152.)
                 .frame(
@@ -1597,6 +1837,9 @@ impl eframe::App for Reader {
             .show(ui, |ui| self.canvas(ui));
         if self.bookmarks_open {
             self.bookmark_list(ui.ctx());
+        }
+        if self.help_open {
+            self.shortcut_sheet(ui.ctx());
         }
         if self.volume.visible {
             self.volume_prompt(ui.ctx());

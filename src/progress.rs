@@ -369,6 +369,133 @@ impl Progress {
         )?;
         Ok(layouts)
     }
+
+    pub fn replace_layouts(&self, layouts: &Layouts) -> io::Result<()> {
+        use std::fmt::Write;
+        let file = self.list_file("layouts")?;
+        let _lock = lock_list(file.parent().unwrap().parent().unwrap(), "layouts.lock")?;
+        write_list(
+            &file,
+            layouts.iter().map(|(index, layout)| {
+                let [w, h] = layout.size;
+                let mut line = format!("{index} {w} {h}");
+                for [l, t, r, b] in &layout.panels {
+                    write!(line, " {l} {t} {r} {b}").unwrap();
+                }
+                line.push('\n');
+                line
+            }),
+        )
+    }
+}
+
+pub fn export_layouts_json(layouts: &Layouts) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("{\n  \"pages\": {\n");
+    for (idx, (page, layout)) in layouts.iter().enumerate() {
+        let [w, h] = layout.size;
+        write!(out, "    \"{page}\": {{\"size\": [{w}, {h}], \"panels\": [").unwrap();
+        for (pi, [l, t, r, b]) in layout.panels.iter().enumerate() {
+            if pi > 0 {
+                out.push_str(", ");
+            }
+            write!(out, "[{l}, {t}, {r}, {b}]").unwrap();
+        }
+        out.push_str(if idx + 1 < layouts.len() {
+            "]},\n"
+        } else {
+            "]}\n"
+        });
+    }
+    out.push_str("  }\n}\n");
+    out
+}
+
+pub fn import_layouts_json(text: &str) -> io::Result<Layouts> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid panel edits JSON");
+    // Minimal parser matching export_layouts_json format without extra dependencies.
+    let mut layouts = Layouts::new();
+    let body = text
+        .split_once("\"pages\"")
+        .map(|(_, rest)| rest)
+        .ok_or_else(invalid)?;
+    let mut rest = body;
+    while let Some(q1) = rest.find('"') {
+        let after_q1 = &rest[q1 + 1..];
+        let Some(q2) = after_q1.find('"') else {
+            break;
+        };
+        let key = &after_q1[..q2];
+        rest = &after_q1[q2 + 1..];
+        let Ok(page) = key.parse::<usize>() else {
+            continue;
+        };
+        let Some(size_pos) = rest.find("\"size\"") else {
+            return Err(invalid());
+        };
+        let after_size = &rest[size_pos..];
+        let (Some(sb), Some(se)) = (after_size.find('['), after_size.find(']')) else {
+            return Err(invalid());
+        };
+        let dims: Vec<usize> = after_size[sb + 1..se]
+            .split(',')
+            .filter_map(|s| s.trim().parse().ok())
+            .collect();
+        if dims.len() != 2 || dims[0] == 0 || dims[1] == 0 {
+            return Err(invalid());
+        }
+        let size = [dims[0], dims[1]];
+        let Some(pan_pos) = after_size.find("\"panels\"") else {
+            return Err(invalid());
+        };
+        let after_pan = &after_size[pan_pos..];
+        let Some(outer_start) = after_pan.find('[') else {
+            return Err(invalid());
+        };
+        let mut depth = 0usize;
+        let mut outer_end = None;
+        for (i, ch) in after_pan[outer_start..].char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        outer_end = Some(outer_start + i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let outer_end = outer_end.ok_or_else(invalid)?;
+        let panels_slice = &after_pan[outer_start + 1..outer_end];
+        let mut panels = Vec::new();
+        let mut p = panels_slice;
+        while let (Some(a), Some(b)) = (p.find('['), p.find(']')) {
+            if b < a {
+                return Err(invalid());
+            }
+            let nums: Vec<u32> = p[a + 1..b]
+                .split(',')
+                .filter_map(|s| s.trim().parse().ok())
+                .collect();
+            if nums.len() != 4 {
+                return Err(invalid());
+            }
+            let [l, t, r, bt] = [nums[0], nums[1], nums[2], nums[3]];
+            if l >= r || t >= bt || r as usize > size[0] || bt as usize > size[1] {
+                return Err(invalid());
+            }
+            panels.push([l, t, r, bt]);
+            p = &p[b + 1..];
+        }
+        if panels.is_empty() {
+            return Err(invalid());
+        }
+        layouts.insert(page, Layout { size, panels });
+        rest = &after_pan[outer_end + 1..];
+    }
+    Ok(layouts)
 }
 
 #[cfg(test)]
