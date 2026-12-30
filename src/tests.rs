@@ -635,3 +635,32 @@ fn spread_mode_toggles_in_full_page_and_steps_by_two() {
     press_s(&mut reader);
     assert!(!reader.spread);
 }
+
+#[test]
+fn zoomed_pan_allows_pulling_boundary_text_inward() {
+    let ctx = Context::default();
+    let mut reader = Reader::new();
+    reader.guided = false;
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 200)));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let frame = |reader: &mut Reader| {
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| reader.canvas(ui),
+        )
+        .drop_without_applying_deltas();
+    };
+    // At 100% the page fits tightly with no drift margin.
+    frame(&mut reader);
+    assert_eq!(reader.last_max_pan, Vec2::ZERO);
+    // When zoomed in, max_pan includes extra breathing room past the strict edge overflow.
+    reader.zoom = 2.;
+    frame(&mut reader);
+    let inner = screen.shrink(24.).size();
+    let strict_overflow = (inner * 2. - inner) * 0.5;
+    assert!(reader.last_max_pan.x > strict_overflow.x);
+    assert!(reader.last_max_pan.y > strict_overflow.y);
+}

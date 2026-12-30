@@ -1431,7 +1431,14 @@ impl Reader {
             (inner / content_size).min_elem()
         };
         let scale = base_scale * self.zoom;
-        let max_pan = (content_size * scale - inner).max(Vec2::ZERO) * 0.5;
+        let overflow = (content_size * scale - inner).max(Vec2::ZERO) * 0.5;
+        // Let zoomed views pull text near page or panel boundaries inward from the window edge.
+        let edge_pad = if self.zoom > 1. {
+            (inner * 0.2).min(content_size * scale * 0.5)
+        } else {
+            Vec2::ZERO
+        };
+        let max_pan = overflow + edge_pad;
         self.last_max_pan = max_pan;
         if std::mem::take(&mut self.align_top) && self.fit_width {
             self.pan.y = max_pan.y;
