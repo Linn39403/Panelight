@@ -3,70 +3,129 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1">
-  <meta name="theme-color" content="#171a22">
-  <meta name="description" content="Try guided comic reading with your own local comic or the five-panel sample. Files stay on your device.">
-  <title>Last Train to Orbit · Panelight Lite</title>
+  <meta name="theme-color" content="#1e212a">
+  <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
+  <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=2">
-  <script defer src="sample.js?v=2"></script>
-  <script defer src="reader.js?v=2"></script>
+  <link rel="stylesheet" href="reader.css?v=4">
+  <link rel="stylesheet" href="preview.css?v=4">
+  <link rel="stylesheet" href="library.css?v=4">
+  <link rel="stylesheet" href="editor.css?v=4">
+  <script defer src="sample.js?v=4"></script>
+  <script defer src="preview.js?v=4"></script>
+  <script defer src="library.js?v=4"></script>
+  <script defer src="editor.js?v=4"></script>
+  <script defer src="reader.js?v=4"></script>
 </head>
 <body>
   <header>
-    <div class="brand"><img src="panelight.svg" width="34" height="34" alt="">Panelight <b>LITE</b></div>
-    <input type="file" hidden id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
-    <button id="open" title="Open a CBZ, CBR, CB7, CBT or image. Your file stays on this device."><svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11z"/></svg>Open comic</button>
-    <h1><span id="name">Last Train to Orbit</span><small id="source">Sample comic</small></h1>
-    <div class="modes">
-      <button id="guided" aria-pressed="true" title="Guided reading (G)">Guided</button>
-      <button id="full" aria-pressed="false" title="View full page (G)">Full page</button>
-    </div>
-    <a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener" aria-label="Get the desktop app">Get the app <span aria-hidden="true">↗</span></a>
+    <div class="brand"><img src="panelight.svg" width="36" height="36" alt=""><span>Panelight</span><b>LITE</b></div>
+    <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
+    <input type="file" hidden multiple id="folder" webkitdirectory>
+    <button id="home" title="Recently opened (Ctrl+H)">Home</button>
+    <button id="open" title="Open local comics or images (Ctrl+O). Files stay on this device.">Open file</button>
+    <button id="openFolder" title="Open an image folder (Ctrl+Shift+O)">Folder</button>
+    <h1 id="name"></h1>
+    <button id="focus" title="Hide controls (F)">Focus</button>
+    <button id="full" title="View full page (G)">Full page</button>
+    <button id="guided" title="Guided reading (G)">Guided</button>
+    <button id="direction" title="Change reading order">Left to right</button>
+    <button id="settings" aria-label="Settings" title="Settings and shortcuts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.6 2.5 2 .9 2.2-1.3 2.6 2.8-1.2 2.2.7 1.7 2.1.4v3.1l-2.6.7-.7 1.7 1.1 2.2-2.5 2.4-2.2-1.2-1.8.7-.6 2h-3.5l-.6-2.2-1.8-.8-2.2 1.1-2.5-2.6L4.3 16l-.7-1.7-2.2-.5v-3.6l2.3-.6.8-1.7-1.2-2.1 2.6-2.4L8 4.6l1.5-.6z"/></svg>
+    </button>
   </header>
-  <nav aria-label="Panels"><strong>Panels</strong><div id="thumbs"></div></nav>
+  <nav aria-label="Reader sidebar">
+    <div class="navTools">
+      <div class="tabs">
+        <button id="panelTab" title="Show panels (P)">Panels</button>
+        <button id="pageTab" title="Show pages (P)">Pages</button>
+      </div>
+      <div class="marks">
+        <button id="bookmark" aria-label="Toggle bookmark" title="Toggle bookmark (B)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20l-7-5-7 5z"/></svg>
+        </button>
+        <button id="bookmarks" title="Bookmarks (Ctrl+B)">Bookmarks</button>
+      </div>
+      <button id="volume" hidden title="Next volume (N)">Next volume</button>
+      <button id="back" hidden title="Backspace">Back to reading</button>
+      <button id="edit" title="Edit panels (E)">Edit panels</button>
+    </div>
+    <div id="thumbs"></div>
+    <div id="pageThumbs" hidden></div>
+  </nav>
   <main id="stage" aria-label="Comic reader">
     <div id="art"><img src="sample.webp" alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
+    <div id="glass" hidden><img alt="" draggable="false"></div>
     <button id="exit" title="Exit focus mode (F)" hidden>Exit focus</button>
   </main>
-  <section id="pages" hidden aria-label="Comic pages">
-    <button id="sample" title="Close comic and return to the sample">Sample</button>
-    <button id="pagePrev" aria-label="Previous page" title="Page Up">‹</button>
-    <label>Page <input id="pageNumber" type="number" inputmode="numeric" min="1" value="1" aria-label="Page number"></label>
-    <span id="total"></span>
-    <button id="pageNext" aria-label="Next page" title="Page Down">›</button>
-  </section>
   <div id="notice" hidden role="status"><span></span><button id="dismiss">Dismiss</button></div>
+  <section id="previewBar" hidden aria-label="Page preview">
+    <div id="previewStrip"></div>
+    <input id="previewRange" type="range" aria-label="Browse pages">
+    <output id="previewCount"></output>
+    <button id="previewClose" aria-label="Close preview">×</button>
+  </section>
   <footer>
-    <div class="tools">
-      <button id="focus" title="Focus mode (F)" aria-label="Focus mode"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
-      <button id="help" aria-label="Reader shortcuts" title="Reader shortcuts (?)">?</button>
+    <div id="pages">
+      <button id="pagePrev" aria-label="Previous page" title="Page Up">&lt;</button>
+      <button id="jump" title="Jump to page (Ctrl+G)">Page 1 / 1</button>
+      <button id="pageNext" aria-label="Next page" title="Page Down">&gt;</button>
+      <button id="preview" title="Preview pages (T)">Preview</button>
     </div>
     <div class="steps">
-      <button id="prev" title="Previous panel (Left arrow)" aria-label="Previous panel"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span>Prev</span></button>
+      <button id="prev" aria-label="Previous panel">Prev</button>
       <output id="count" aria-live="polite"></output>
-      <button id="next" title="Next panel (Right arrow)" aria-label="Next panel"><span>Next</span><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+      <button id="next" aria-label="Next panel">Next</button>
     </div>
     <div class="zoom">
+      <button id="lens" title="Circular magnifier (Z or middle-click)">Lens</button>
       <button id="minus" aria-label="Zoom out">−</button>
-      <button id="scale" title="Fit (0)" aria-label="Reset zoom"></button>
+      <input id="scale" aria-label="Zoom percentage" title="Enter zoom from 25% to 800%" inputmode="numeric" maxlength="4" value="100%">
       <button id="plus" aria-label="Zoom in">+</button>
       <button id="fit" title="Reset zoom (0)">Fit</button>
     </div>
   </footer>
-  <dialog aria-labelledby="title">
-    <button id="close" aria-label="Close shortcuts">×</button>
-    <h2 id="title">Reader shortcuts</h2>
-    <p>Open a CBZ, CBR, CB7, CBT or image. Your file stays on this device. Use Page Up and Page Down to skip pages, or tap a panel in Full page view.</p>
-    <dl>
-      <dt>← → or wheel</dt><dd>Move between panels</dd>
-      <dt>Space</dt><dd>Tap to advance, hold to peek</dd>
-      <dt>G</dt><dd>Switch views</dd>
-      <dt>F</dt><dd>Toggle focus mode</dd>
-      <dt>+ / − or Ctrl + wheel</dt><dd>Zoom, then drag to pan</dd>
-      <dt>0</dt><dd>Fit the artwork</dd>
-    </dl>
-    <p>For PDFs, bookmarks and offline reading, <a href="https://github.com/Linn39403/Panelight/releases/latest">get Panelight Lite</a>. · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
+  <dialog id="jumpDialog" aria-label="Jump to page">
+    <form id="jumpForm"><label>Page <input id="pageNumber" required type="number" inputmode="numeric" min="1" value="1"></label>
+      <span id="total"></span><button class="primary">Go</button><button type="button" data-close>Cancel</button>
+    </form>
   </dialog>
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <button data-close aria-label="Close settings">×</button>
+    <h2 id="settingsTitle">Settings</h2>
+    <h3>Reading background</h3>
+    <div id="swatches"></div>
+    <label class="custom"><input type="color" id="customColor"> Custom color</label>
+    <div id="smallTools"></div>
+    <button id="help">Reader shortcuts</button>
+    <p>Files stay on this device. Reopen the same file to resume. Bookmarks and panel edits are saved in this browser.</p>
+    <p><a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener">Get the desktop app ↗</a> · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
+  </dialog>
+  <dialog id="helpDialog" aria-labelledby="title">
+    <button data-close aria-label="Close shortcuts">×</button>
+    <h2 id="title">Reader shortcuts</h2>
+    <dl>
+      <dt>← → or wheel</dt><dd>Step through the comic</dd>
+      <dt>Space</dt><dd>Tap to advance, hold to peek</dd>
+      <dt>G · F</dt><dd>Switch views · Focus</dd>
+      <dt>P · T</dt><dd>Pages sidebar · Preview strip</dd>
+      <dt>Page Up / Down</dt><dd>Change pages</dd>
+      <dt>Ctrl+G · Backspace</dt><dd>Jump to page · Back to reading</dd>
+      <dt>B · Ctrl+B</dt><dd>Toggle bookmark · See bookmarks</dd>
+      <dt>E · N</dt><dd>Edit panels · Next selected volume</dd>
+      <dt>+ / − · 0</dt><dd>Zoom · Fit</dd>
+      <dt>Ctrl+wheel / pinch</dt><dd>Zoom around pointer</dd>
+      <dt>Z or middle-click</dt><dd>Toggle lens</dd>
+      <dt>Wheel or [ ]</dt><dd>Resize lens</dd>
+      <dt>Shift+wheel · /</dt><dd>Magnify · Reset lens</dd>
+      <dt>Ctrl+O · Ctrl+Shift+O</dt><dd>Open files · Image folder</dd>
+      <dt>Ctrl+H · F11</dt><dd>Home · Fullscreen</dd>
+    </dl>
+    <p>Drop a comic here, or choose several volumes in Open file to read them in filename order. Browser shortcuts may take priority.</p>
+  </dialog>
+  <dialog id="homeDialog" aria-label="Recently opened"></dialog>
+  <dialog id="marksDialog" aria-label="Bookmarks"></dialog>
+  <dialog id="editDialog" aria-label="Edit panels"></dialog>
   <noscript>Enable JavaScript for guided reading.</noscript>
 </body>
 </html>

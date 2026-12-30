@@ -1,0 +1,65 @@
+#editDialog {
+  margin:0; padding:0; border:0; border-radius:0; background:#101218; color:#f6f7fa;
+  width:100%; max-width:none; height:100vh; height:100dvh; max-height:none; overflow:hidden;
+}
+#editDialog[open] { display:grid; grid-template-columns:216px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.edit-tools {
+  background:var(--bar); padding:18px; border-right:1px solid var(--edge);
+  display:grid; grid-auto-rows:max-content; align-content:start; gap:9px; overflow:auto; scrollbar-width:thin;
+}
+.edit-tools h2 { font-size:20px; font-weight:600; }
+.edit-tools select {
+  background:#141720; color:inherit; font:inherit; font-size:14px;
+  border:1px solid #484e5d; border-radius:7px; padding:7px; margin-bottom:6px; width:100%;
+}
+.edit-pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.edit-pair:last-child { border-top:1px solid var(--edge); padding-top:12px; margin-top:5px; }
+#editTip { font-size:14px; margin:3px 0; min-height:3em; }
+#editDialog [aria-pressed=true], #editSave { background:var(--gold); color:#151820; }
+#editDialog [aria-pressed=true]:hover, #editSave:hover { background:#ffdb83; }
+
+.edit-preview { container-type:size; display:grid; place-items:center; padding:18px; }
+#editSheet {
+  position:relative; width:min(100cqw, calc(100cqh * var(--ratio))); aspect-ratio:var(--ratio);
+  cursor:pointer; touch-action:manipulation; user-select:none;
+}
+#editSheet[role=slider] { cursor:crosshair; }
+#editSheet img { display:block; width:100%; height:100%; pointer-events:none; }
+#editBoxes div {
+  position:absolute; color:white; box-shadow:inset 0 0 0 2px currentColor, inset 0 0 0 4px #101218;
+  pointer-events:none;
+}
+#editBoxes .selected { color:var(--gold); background:#ffcd5524; z-index:1; }
+#editBoxes div::before {
+  content:attr(data-number); position:absolute; left:4px; top:4px; border-radius:50%;
+  background:white; color:#101218; font-size:14px; font-weight:600; min-width:24px;
+  line-height:24px; text-align:center;
+}
+#editBoxes .selected::before { background:var(--gold); }
+#editLine {
+  position:absolute; min-width:2px; min-height:2px; background:var(--gold);
+  box-shadow:0 0 0 2px #101218; pointer-events:none; z-index:2;
+}
+@media(max-height:490px) {
+  .edit-tools { padding:10px; gap:5px; }
+  .edit-tools select { margin:0; padding:5px; }
+  .edit-tools button { min-height:32px; }
+  .edit-tools h2 { font-size:18px; }
+  #editTip { font-size:13px; margin:0; min-height:0; }
+  .edit-pair:last-child { margin:0; padding-top:6px; }
+  .edit-preview { padding:8px; }
+}
+@media(max-width:680px) and (orientation:portrait) {
+  #editDialog[open] { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; }
+  .edit-preview { grid-row:1; padding:10px; }
+  .edit-tools {
+    grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; align-items:center; max-height:52dvh;
+    padding:10px 10px max(10px,env(safe-area-inset-bottom)); border:0; border-top:1px solid var(--edge);
+  }
+  .edit-tools button { font-size:13px; padding:0 4px; min-height:38px; }
+  .edit-tools select { margin:0; }
+  .edit-pair { gap:6px; }
+  .edit-pair:last-child { border:0; padding:0; margin:0; }
+  #editTip { grid-column:1/-1; font-size:13px; margin:0; min-height:0; }
+  #editBoxes div::before { font-size:12px; min-width:19px; line-height:19px; }
+}

@@ -1,0 +1,57 @@
+:is(#homeDialog,#marksDialog) {
+  max-height:88dvh; padding:24px; color:#f6f7fa; overflow:auto;
+  scrollbar-width:thin; overscroll-behavior:contain;
+}
+:is(#homeDialog,#marksDialog) h2 { margin:0 44px 16px 0; line-height:36px; }
+:is(#homeDialog,#marksDialog) p { margin:14px 0 0; font-size:14px; }
+.library-close { float:right; font-size:22px; padding:0; }
+@media (min-width:620px) {
+  #homeDialog:not(:has(.library-grid)) {
+    padding-left:166px; min-height:224px; padding-top:36px;
+    background:var(--bar) url(sample.webp) 24px center / 118px auto no-repeat;
+  }
+}
+.library-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.library-actions button:first-child, #bookmark[aria-pressed=true] { background:var(--gold); color:#151820; }
+.library-actions button:first-child:hover, #bookmark[aria-pressed=true]:hover { background:#ffdb83; }
+#bookmark[aria-pressed=true] svg { fill:currentColor; }
+.library-grid {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr));
+  gap:20px; margin:22px 0;
+}
+.library-grid > div { min-width:0; position:relative; }
+.library-grid button:first-child {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:5px;
+  width:100%; padding:0; text-align:left; background:transparent;
+}
+.library-grid button:first-child > span:first-child {
+  position:relative; display:grid; place-items:center; overflow:hidden;
+  aspect-ratio:1 / 1.35; background:#101218 url(panelight.svg) center / 36% no-repeat;
+  border-radius:7px; margin-bottom:4px;
+}
+.library-grid button:first-child:hover > span:first-child { outline:2px solid var(--gold); }
+.library-grid canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#101218; }
+.library-grid span span {
+  position:absolute; bottom:10px; left:8px; padding:3px 7px; border-radius:5px;
+  font-size:13px; background:#101218; color:var(--gold);
+}
+.library-grid progress { position:absolute; width:100%; height:4px; bottom:0; accent-color:var(--gold); }
+.library-grid small { color:var(--muted); white-space:normal; }
+.library-grid button:first-child > span:nth-child(2) {
+  font-size:16px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.library-grid button:last-child {
+  position:absolute; top:6px; right:6px; border-radius:50%; background:#101218de; font-size:21px; padding:0;
+}
+.library-grid button:last-child:hover { color:var(--gold); }
+@media (hover:hover) {
+  .library-grid > div:not(:hover,:focus-within) button:last-child { opacity:0; }
+}
+#marksDialog > div { display:flex; gap:8px; margin-top:8px; }
+#marksDialog > div button:first-child { flex:1; justify-content:start; white-space:normal; text-align:left; }
+#marksDialog [aria-current=true] { color:var(--gold); box-shadow:inset 0 0 0 1px; }
+@media (max-width:560px) {
+  :is(#homeDialog,#marksDialog) { padding:16px; }
+  .library-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 12px; }
+  .library-actions button { padding:0 9px; font-size:13px; }
+}

@@ -2,8 +2,9 @@
 
 ## Unreleased
 
+- The web reader now uses Lite’s toolbar, panel and page sidebar, preview strip, zoom controls, circular lens, focus mode and panel editor. It supports right-to-left reading, bookmarks, resume and recent covers in the current tab.
+- The browser opens image folders, multiple volumes and PDFs locally. The PDF renderer downloads only when needed. The worker prepares one page ahead and generates thumbnails on demand.
 - Lite and AI check for dialogue across aligned rows. When a speech balloon covers the gap, guided reading can keep it whole with the panel below.
-
 - Lite keeps longer speech balloons with their artwork when a narrow gap between lines looks like a panel break. It also checks for horizontal frames to preserve short panels.
 
 ## 0.4.0

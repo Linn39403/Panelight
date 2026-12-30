@@ -30,7 +30,7 @@ strip = true
 debug = 0
 
 [workspace]
-members = ["web/wasm"]
+members = ["web/wasm", "web/pdf"]
 default-members = ["."]
 
 [workspace.dependencies]

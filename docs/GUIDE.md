@@ -7,9 +7,11 @@ A Linux-first offline comic reader written in Rust. The two editions share the s
 
 ## Try it
 
-[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/). Choose **Open comic** or drop a CBZ, CBR, CB7, CBT or image onto the reader. ZIP, RAR, 7z and tar extensions work too. The browser runs Lite detection on your device. It never uploads your comic or saves your reading history.
+[Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/). Choose **Open file** or drop a comic archive, PDF or image onto the reader. Choose **Folder** for a folder of page images. Select several volumes together to open the next one with N in filename order. Your files stay on your device.
 
-Click a thumbnail, use the arrow keys or swipe. On a phone, tap a panel in Full page view to start Guided reading. Use Page Up, Page Down or the page number to jump. Choose **Sample** to close your comic and return to *Last Train to Orbit*. For PDFs, folders or saved progress, use the desktop app.
+Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The settings gear holds extra controls on small screens. Some browsers reserve shortcuts.
+
+**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves.
 
 ## Desktop app
 
@@ -115,7 +117,7 @@ rustup target add wasm32-unknown-unknown
 node web/check.mjs
 ```
 
-Serve `dist/web` over HTTP to test locally. Opening the sample skips the WebAssembly download. Selecting a local file starts a worker that reads pages on demand. The demo limits each image to 64 MiB, 48 megapixels and 16,384 pixels per side. It scales the longest side to at most 2,048 pixels for display.
+Serve `dist/web` over HTTP to test locally. The sample skips the WebAssembly download. Opening a local comic starts a worker that prepares the current page and the next. The browser limits images to 64 MiB, 48 megapixels and 16,384 pixels per side, with up to 2,048 pixels on the long edge for display. The separate PDF renderer loads only for PDFs and accepts files up to 256 MiB.
 
 ## Architecture
 

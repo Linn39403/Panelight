@@ -98,3 +98,10 @@ pub fn panels(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u32>, String> 
     });
     Ok(detect::detect(&image, false)?.into_flattened())
 }
+
+#[wasm_bindgen(js_name = rtlPanels)]
+pub fn rtl_panels(bounds: Vec<u32>) -> Vec<u32> {
+    let mut boxes = bounds.as_chunks::<4>().0.to_vec();
+    detect::order(&mut boxes, true);
+    boxes.into_flattened()
+}

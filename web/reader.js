@@ -1,11 +1,14 @@
 "use strict";
 const el = id => document.getElementById(id);
-const stage = el("stage"), art = el("art"), help = document.querySelector("dialog");
-let page = samplePage, panels = samplePanels, buttons;
-let book, pending, imageUrl, number = 1, total = 1;
-let full = matchMedia("(max-width: 820px) and (orientation: portrait)").matches;
-let index = 0, zoom = 1, x = 0, y = 0;
-let drag, peek = false, timer, lastWheel = -Infinity;
+const stage = el("stage"), art = el("art"), glass = el("glass");
+const phone = matchMedia("(max-width: 820px) and (orientation: portrait)");
+let page, panels, automatic, normalOrder, reverseOrder, buttons;
+let book, pending, imageUrl, number = 1, total = 1, beforeJump;
+let index = 0, full = phone.matches, rtl = false, showingPages = false;
+let zoom = 1, x = 0, y = 0, drag, peek = false, timer, lastWheel = -Infinity;
+let lens = false, diameter = 320, power = 2, pointer;
+const pressed = (id, on) => el(id).setAttribute("aria-pressed", on);
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
 // One image for all views. Boxes use Lite's original page coordinates.
 function crop(node, [l,t,r,b], w, h, factor = 1) {
@@ -23,7 +26,7 @@ function thumbnail(box, i) {
   button.setAttribute("aria-label", "Panel " + (i+1));
   button.innerHTML = '<div><img alt=""></div><span>' + (i+1) + '</span>';
   button.querySelector("img").src = art.firstChild.src;
-  button.onclick = () => select(i);
+  button.onclick = () => jump(number, {index:i, full:false});
   el("thumbs").append(button);
   return button;
 }
@@ -45,27 +48,77 @@ function draw() {
     const [l,t,r,b] = panels[index];
     Object.assign(outline.style, {left:l*k+"px", top:t*k+"px", width:(r-l)*k+"px", height:(b-t)*k+"px"});
   }
-  stage.style.cursor = zoom > 1 ? "grab" : full ? "pointer" : "default";
+  stage.style.cursor = lens ? "none" : zoom > 1 ? "grab" : full ? "pointer" : "default";
+  drawLens();
+}
+
+function drawLens() {
+  glass.hidden = !lens || peek;
+  if (glass.hidden) return;
+  const frame = stage.getBoundingClientRect(), image = art.firstChild.getBoundingClientRect();
+  const r = Math.min(diameter, frame.width, frame.height)/2;
+  const px = pointer?.clientX ?? frame.left+frame.width/2;
+  const py = pointer?.clientY ?? frame.top+frame.height/2;
+  const bounds = art.getBoundingClientRect();
+  // Keep the magnified pixel under the pointer. Clip to the selected panel.
+  Object.assign(glass.style,{width:2*r+"px",height:2*r+"px",
+    left:px-frame.left-r+"px", top:py-frame.top-r+"px"});
+  Object.assign(glass.firstChild.style,{
+    width:image.width*power+"px", height:image.height*power+"px",
+    left:r+(image.left-px)*power+"px", top:r+(image.top-py)*power+"px",
+    clipPath:"inset("+[bounds.top-image.top,image.right-bounds.right,image.bottom-bounds.bottom,bounds.left-image.left].map(v=>v*power+"px").join(" ")+")"
+  });
+}
+function toggleLens() {
+  lens = !lens;
+  pressed("lens",lens);
+  if (lens) glass.firstChild.src = art.firstChild.src;
+  else glass.firstChild.removeAttribute("src");
+  draw();
+}
+function adjustLens(step, magnify) {
+  if (magnify) power = clamp(power + step*0.25,1.25,6);
+  else diameter = clamp(diameter + step*32,128,768);
+  drawLens();
 }
 
 function render() {
   draw();
   buttons.forEach((button,i) => button.setAttribute("aria-current", !full && i === index));
-  el("guided").setAttribute("aria-pressed", !full);
-  el("full").setAttribute("aria-pressed", full);
-  el("prev").disabled = number === 1 && (full ? total > 1 : index === 0);
-  el("next").disabled = number === total && (full ? total > 1 : index === panels.length-1);
+  pressed("guided",!full);
+  pressed("full",full);
+  document.body.classList.toggle("full",full);
+  el("direction").textContent = rtl ? "Right to left" : "Left to right";
+  el("prev").disabled = number === 1 && (full || index === 0);
+  el("next").disabled = number === total && (full || index === panels.length-1);
   el("count").textContent = full ? "Page " + number + " / " + total : "Panel " + (index+1) + " / " + panels.length;
-  el("scale").textContent = Math.round(zoom*100) + "%";
+  el("scale").value = Math.round(zoom*100) + "%";
   el("minus").disabled = zoom <= 0.25;
   el("plus").disabled = zoom >= 8;
+  el("jump").textContent = "Page " + number + " / " + total;
+  el("pagePrev").disabled = number === 1;
+  el("pageNext").disabled = number === total;
+  el("back").hidden = !beforeJump;
+  el("volume").hidden = !(book?.next?.length && el("next").disabled);
+  library.render();
 }
 
 function resize() {
-  buttons.forEach((button,i) => {
-    if (button.clientWidth) crop(button.firstChild, panels[i], button.clientWidth-8, button.clientHeight-8);
-  });
+  for (const [i,button] of buttons.entries()) {
+    if (button.clientWidth) crop(button.firstChild,panels[i],button.clientWidth-6,button.clientHeight-6);
+  }
   draw();
+  previews.render();
+}
+function sidebar(pages) {
+  showingPages = pages;
+  el("thumbs").hidden = pages;
+  el("pageThumbs").hidden = !pages;
+  el("edit").hidden = pages;
+  pressed("panelTab",!pages);
+  pressed("pageTab",pages);
+  resize();
+  if (!pages) buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
 }
 function select(i, showPage = false) {
   if (i < 0 || i >= panels.length || peek) return;
@@ -73,18 +126,17 @@ function select(i, showPage = false) {
   full = showPage;
   x = y = 0;
   render();
-  if (!full) buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
+  if (!full && !showingPages) buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
 }
 function step(delta) {
   if (pending || peek) return;
   const next = index + delta;
-  if (full && total === 1) select(delta > 0 ? 0 : panels.length-1);
-  else if (full || next < 0 || next >= panels.length) turn(number + delta, delta < 0 && !full);
+  if (full || next < 0 || next >= panels.length) turn(number + delta, {last:delta < 0 && !full});
   else select(next);
 }
 function setZoom(value, point) {
-  if (peek) return;
-  const next = Math.min(8, Math.max(0.25, value));
+  if (peek || !Number.isFinite(value)) return;
+  const next = clamp(value,0.25,8);
   if (point) {
     const rect = stage.getBoundingClientRect();
     x += (point.clientX-rect.left-rect.width/2-x) * (1-next/zoom);
@@ -97,132 +149,52 @@ function focusMode() {
   el("exit").hidden = !document.body.classList.toggle("focus");
   resize();
 }
-el("prev").onclick = () => step(-1);
-el("next").onclick = () => step(1);
-el("guided").onclick = () => select(index);
-el("full").onclick = () => select(index, true);
-el("focus").onclick = el("exit").onclick = focusMode;
-el("plus").onclick = () => setZoom(zoom*1.25);
-el("minus").onclick = () => setZoom(zoom/1.25);
-el("scale").onclick = el("fit").onclick = () => setZoom(1);
-el("help").onclick = () => help.showModal();
-el("close").onclick = () => help.close();
-
-// Keep Space available for reading after a click, and for activation after Tab.
-document.addEventListener("click", e => {
-  if (e.detail) e.target.closest("button")?.blur();
-});
-
-stage.onwheel = e => {
-  e.preventDefault();
-  if (!e.deltaY || peek) return;
-  const delta = Math.sign(e.deltaY);
-  if (e.ctrlKey || e.metaKey) setZoom(zoom*Math.pow(1.15,-delta), e);
-  else {
-    if (e.timeStamp-lastWheel > 120) step(delta);
-    lastWheel = e.timeStamp;
-  }
-};
-stage.onpointerdown = e => {
-  if (!e.isPrimary || e.button || peek || e.target !== stage) return;
-  stage.setPointerCapture(e.pointerId);
-  drag = {left:e.clientX, top:e.clientY, x, y};
-};
-stage.onpointermove = e => {
-  if (!drag || !e.isPrimary || zoom <= 1 || peek) return;
-  x = drag.x + e.clientX - drag.left;
-  y = drag.y + e.clientY - drag.top;
-  draw();
-};
-stage.onpointercancel = () => { drag = null; };
-stage.onpointerup = e => {
-  if (!drag || !e.isPrimary) return;
-  const dx = e.clientX-drag.left, dy = e.clientY-drag.top;
-  drag = null;
-  if (zoom <= 1 && Math.abs(dx) > Math.max(45, Math.abs(dy))) step(dx < 0 ? 1 : -1);
-  else if (Math.hypot(dx,dy) < 6) {
-    const bounds = art.getBoundingClientRect();
-    if (full) {
-      const px = page[2] * (e.clientX-bounds.left)/bounds.width;
-      const py = page[3] * (e.clientY-bounds.top)/bounds.height;
-      select(panels.findIndex(([l,t,r,b]) => l <= px && px < r && t <= py && py < b));
-    } else if (!el("exit").hidden || e.pointerType === "touch") {
-      step(e.clientX < bounds.left + bounds.width/2 ? -1 : 1);
-    }
-  }
-};
-
-function releaseSpace(advance) {
-  if (!timer) return;
-  clearTimeout(timer);
-  timer = null;
-  if (peek) {
-    peek = false;
-    draw();
-  } else if (advance) step(1);
+function position() { return {number,index,full,rtl,zoom,x,y}; }
+function jump(n, view = {}) {
+  if (pending || n < 1 || n > total || !Number.isInteger(n)) return;
+  const previous = position();
+  const state = {...view, previous};
+  if (n === number) restoreView(state);
+  else turn(n,state);
 }
-window.onkeydown = e => {
-  if (e.target === el("pageNumber")) {
-    if (e.key === "Escape") e.target.value = number;
-    if (["Escape","Enter"].includes(e.key)) e.target.blur();
-    return;
-  }
-  if (help.open || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === "Escape" && !el("notice").hidden) { dismiss(); return; }
-  if (e.key === " ") {
-    if (e.target.matches("button:focus-visible") && !timer) return;
-    e.preventDefault();
-    if (!e.repeat) timer = setTimeout(() => { peek = true; draw(); }, 220);
-    return;
-  }
-  if (timer) return;
-  switch (e.key.toLowerCase()) {
-    case "pagedown": turn(number+1); break;
-    case "pageup": turn(number-1); break;
-    case "arrowright": step(1); break;
-    case "arrowleft": step(-1); break;
-    case "g": select(index, !full); break;
-    case "f": focusMode(); break;
-    case "escape": if (!el("exit").hidden) focusMode(); else select(index,true); break;
-    case "0": setZoom(1); break;
-    case "+": case "=": setZoom(zoom*1.25); break;
-    case "-": setZoom(zoom/1.25); break;
-    case "?": help.showModal(); break;
-    default: return;
-  }
-  e.preventDefault();
-};
-window.onkeyup = e => { if (e.key === " ") releaseSpace(true); };
-window.onblur = () => { drag = null; releaseSpace(false); };
-window.onresize = resize;
-
-function showPage(data, last = false) {
+function back() {
+  if (!beforeJump || pending) return;
+  const state = {...beforeJump, previous:null};
+  if (number === state.number) restoreView(state);
+  else turn(state.number,state);
+}
+function restoreView(state) {
+  if ("previous" in state) beforeJump = state.previous;
+  rtl = state.rtl ?? rtl;
+  full = state.full ?? full;
+  automatic = rtl ? reverseOrder : normalOrder;
+  panels = library.getEdits(number) || automatic;
+  index = state.last ? panels.length-1 : clamp(state.index ?? 0,0,panels.length-1);
+  zoom = state.zoom ?? zoom;
+  x = state.x ?? 0;
+  y = state.y ?? 0;
+  el("thumbs").replaceChildren();
+  buttons = panels.map(thumbnail);
+  render();
+  sidebar(showingPages);
+}
+function applyEdits(boxes,selected) {
+  library.saveEdits(number,boxes);
+  restoreView({index:selected,full:false});
+}
+function showPage(data, state) {
   releaseSpace(false);
   drag = null;
   if (imageUrl) URL.revokeObjectURL(imageUrl);
   imageUrl = data.blob && URL.createObjectURL(data.blob);
-  ({page,panels,number,total} = data);
+  ({page,panels:normalOrder,reversed:reverseOrder,number,total} = data);
   art.firstChild.src = imageUrl || "sample.webp";
+  if (lens) glass.firstChild.src = art.firstChild.src;
   document.title = book ? "Panelight Lite" : "Last Train to Orbit · Panelight Lite";
   art.firstChild.alt = el("name").textContent = book ? book.name : "Last Train to Orbit";
-  el("source").textContent = book ? "Local file · Only on this device" : "Sample comic";
-  el("pages").hidden = !book;
-  el("pageNumber").value = number;
-  el("pageNumber").max = total;
-  el("pagePrev").disabled = number === 1;
-  el("pageNext").disabled = number === total;
-  el("total").textContent = "/ " + total;
-  el("thumbs").replaceChildren();
-  el("thumbs").style.setProperty("--panels", panels.length);
-  buttons = panels.map(thumbnail);
-  index = last ? panels.length - 1 : 0;
-  x = y = 0;
-  resize();
-  render();
-  buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
+  restoreView(state);
 }
-
-function notice(text, cancel = false) {
+function notice(text,cancel = false) {
   el("notice").firstChild.textContent = text;
   el("dismiss").textContent = cancel ? "Cancel" : "Dismiss";
   el("notice").hidden = !text;
@@ -233,10 +205,11 @@ function dismiss() {
   pending?.worker.terminate();
   pending = null;
 }
-function read(source, target, last, file) {
+function read(source,target,state,input) {
   pending = source;
   const worker = source.worker;
-  notice(file ? "Opening on this device…" : "Reading page " + target + "…", !!file);
+  if (input) notice("Opening on this device…",true);
+  else notice("");
   const fail = message => {
     if (source !== pending) return;
     if (source !== book) worker.terminate();
@@ -245,47 +218,289 @@ function read(source, target, last, file) {
   };
   worker.onerror = () => fail("Could not start the local reader. Try reloading the page.");
   worker.onmessage = ({data}) => {
-    if (source !== pending || target !== data.number) return;
+    if (data.thumbnail) {
+      if (source === book) previews.receive(data);
+      return;
+    }
+    if (source !== pending || (!input && target !== data.number)) return;
     if (data.error) return fail(data.error);
-    if (file) {
+    if (input) {
+      previews.reset();
       book?.worker.terminate();
       book = source;
-      zoom = 1;
     }
     pending = null;
     notice("");
-    showPage(data,last);
+    showPage(data,state);
+    if (input) library.opened(input);
   };
-  worker.postMessage({file,number:target});
+  const files = Array.isArray(input) ? {files:input} : {file:input};
+  worker.postMessage({...files,number:target});
 }
-function turn(target,last = false) {
-  el("pageNumber").value = number;
-  if (!book || pending || !Number.isInteger(target) || target < 1 || target > total || target === number) return;
-  read(book,target,last);
+function turn(n,state = {}) {
+  if (!book || pending || n < 1 || n > total || n === number) return;
+  read(book,n,state);
 }
-function openComic(file) {
-  if (!file) return;
+function initial(id) {
+  return {zoom:1,full:phone.matches,rtl:false,previous:null,...library.restore(id)};
+}
+function openComic(input, next = []) {
+  if (!input) return;
   dismiss();
-  if (!/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|png|jpg|jpeg|jfif|apng|gif|bmp|webp)$/i.test(file.name)) {
-    notice("Choose a CBZ, CBR, CB7, CBT or image. Use the desktop app for PDF.");
-    return;
-  }
-  read({worker:new Worker("worker.js",{type:"module"}),name:file.name},1,false,file);
+  previews.close();
+  const id = library.key(input), state = initial(id);
+  const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
+  const worker = new Worker("worker.js?v=4",{type:"module"});
+  read({worker,id,name,next},state.number || 1,state,input);
+}
+function openFiles(list, folder = false) {
+  const order = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+  const sorted = Array.from(list).filter(f=>!f.name.startsWith(".")).sort((a,b)=>order.compare(a.name,b.name));
+  const volumes = sorted.filter(f=>/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|pdf)$/i.test(f.name));
+  if (!folder && volumes.length) return openComic(volumes[0],volumes.slice(1));
+  const images = sorted.filter(f=>/\.(png|jpg|jpeg|jfif|apng|gif|bmp|webp)$/i.test(f.name)
+    && (!folder || f.webkitRelativePath.split("/").length === 2));
+  if (images.length) openComic(folder || images.length > 1 ? images : images[0]);
+  else notice(folder ? "Choose a folder containing page images." : "Choose a CBZ, CBR, CB7, CBT, PDF or image.");
+}
+function nextVolume() {
+  if (el("volume").hidden || pending) return;
+  const [first,...rest] = book.next;
+  if (confirm("Open " + first.name + "?")) openComic(first,rest);
 }
 function sample() {
   dismiss();
+  previews.reset();
   book?.worker.terminate();
   pending = book = null;
-  zoom = 1;
-  showPage({page:samplePage,panels:samplePanels,number:1,total:1});
+  showPage({page:samplePage,panels:samplePanels,reversed:sampleReversed,number:1,total:1},initial("sample"));
 }
-el("open").onclick = () => el("file").click();
-el("file").onchange = e => { openComic(e.target.files[0]); e.target.value = ""; };
-el("pagePrev").onclick = () => turn(number-1);
-el("pageNext").onclick = () => turn(number+1);
-el("pageNumber").onchange = e => turn(e.target.valueAsNumber);
-el("dismiss").onclick = dismiss;
-el("sample").onclick = sample;
+for (const id of ["folder","file"]) {
+  el(id).onchange = e => {
+    if (e.target.files.length) openFiles(e.target.files,id === "folder");
+    e.target.value = "";
+  };
+}
 window.ondragover = e => e.preventDefault();
-window.ondrop = e => { e.preventDefault(); openComic(e.dataTransfer.files[0]); };
+window.ondrop = e => {
+  e.preventDefault();
+  if (!document.querySelector("dialog[open]")) openFiles(e.dataTransfer.files);
+};
+
+function panelAt(point) {
+  const bounds = art.getBoundingClientRect();
+  const px = page[2] * (point.clientX-bounds.left)/bounds.width;
+  const py = page[3] * (point.clientY-bounds.top)/bounds.height;
+  return panels.findIndex(([l,t,r,b]) => l <= px && px < r && t <= py && py < b);
+}
+function releaseSpace(advance) {
+  if (!timer) return;
+  clearTimeout(timer);
+  timer = null;
+  if (peek) {
+    peek = false;
+    draw();
+  } else if (advance) step(1);
+}
+function modal(action) {
+  if (pending) return;
+  releaseSpace(false);
+  previews.close();
+  action();
+}
+function pageEntry() {
+  el("total").textContent = "/ " + total;
+  const input = el("pageNumber");
+  input.value = number;
+  input.max = total;
+  el("jumpDialog").showModal();
+  input.focus();
+  input.select();
+}
+el("jumpForm").onsubmit = e => {
+  e.preventDefault();
+  el("jumpDialog").close();
+  jump(el("pageNumber").valueAsNumber);
+};
+function changeDirection() {
+  if (pending) return;
+  restoreView({rtl:!rtl,index:0});
+}
+function fit() { x = y = 0; setZoom(1); }
+function background(color) {
+  document.documentElement.style.setProperty("--reading",color);
+  el("customColor").value = color;
+  for (const btn of el("swatches").children) btn.setAttribute("aria-pressed",btn.dataset.color===color);
+  try { localStorage.setItem("panelight.background",color); } catch {}
+}
+for (const [label,color] of Object.entries({"Black":"#000000","Ink":"#0e1015","Dark gray":"#3a3a3a","Sepia":"#e8d8ba","White":"#ffffff"})) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.dataset.color = button.style.background = color;
+  if (["Sepia","White"].includes(label)) button.style.color = "#101218";
+  button.onclick = () => background(color);
+  el("swatches").append(button);
+}
+el("customColor").oninput = e => background(e.target.value);
+try {
+  const saved = localStorage.getItem("panelight.background");
+  if (/^#[a-f0-9]{6}$/i.test(saved)) background(saved);
+} catch {}
+function settings() {
+  const tools = el("smallTools");
+  tools.replaceChildren();
+  // Offer any controls outside the compact phone layout here as well.
+  for (const id of ["openFolder","focus","direction","edit","bookmarks","bookmark","fit","back","volume"]) {
+    const control = el(id);
+    if (control.offsetWidth || (control.hidden && id !== "edit")) continue;
+    const button = document.createElement("button");
+    button.textContent = id === "bookmark" ? "Toggle bookmark" :
+      id === "direction" ? (rtl ? "Read left to right" : "Read right to left") : control.textContent;
+    button.onclick = () => { el("settingsDialog").close(); control.click(); };
+    tools.append(button);
+  }
+  el("settingsDialog").showModal();
+}
+for (const button of document.querySelectorAll("[data-close]")) {
+  button.onclick = () => button.closest("dialog").close();
+}
+const actions = {
+  home:()=>modal(library.home), open:()=>el("file").click(), openFolder:()=>el("folder").click(),
+  guided:()=>select(index), full:()=>select(index,true), focus:focusMode, exit:focusMode,
+  direction:changeDirection, settings:()=>modal(settings),
+  help:()=>{el("settingsDialog").close(); el("helpDialog").showModal();},
+  panelTab:()=>sidebar(false), pageTab:()=>sidebar(true),
+  bookmark:library.toggleBookmark, bookmarks:()=>modal(library.bookmarks),
+  edit:()=>modal(editor.open), back, volume:nextVolume, preview:previews.toggle,
+  pagePrev:()=>turn(number-1),pageNext:()=>turn(number+1),jump:()=>modal(pageEntry),
+  prev:()=>step(-1),next:()=>step(1),lens:toggleLens,fit,
+  plus:()=>setZoom(zoom*1.25),minus:()=>setZoom(zoom/1.25),dismiss
+};
+for (const [id,action] of Object.entries(actions)) el(id).onclick = action;
+const scale = el("scale");
+scale.onfocus = () => scale.select();
+scale.onblur = () => {
+  const value = scale.value.trim().replace(/%$/,"");
+  if (/^\d+$/.test(value)) setZoom(Number(value)/100);
+  scale.value = Math.round(zoom*100)+"%";
+};
+scale.onkeydown = e => {
+  if (e.key === "Escape") scale.value = Math.round(zoom*100)+"%";
+  if (e.key === "Escape" || e.key === "Enter") scale.blur();
+};
+
+// Pointer input, including pinch and two-finger trackpad zoom.
+stage.onwheel = e => {
+  e.preventDefault();
+  if (peek || !el("previewBar").hidden) return;
+  const delta = Math.sign(e.deltaY || (e.shiftKey && e.deltaX));
+  if (!delta) return;
+  if (lens) adjustLens(-delta,e.shiftKey);
+  else if (e.ctrlKey || e.metaKey) setZoom(zoom*Math.pow(1.15,-delta),e);
+  else {
+    if (e.timeStamp-lastWheel > 120) step(rtl ? -delta : delta);
+    lastWheel = e.timeStamp;
+  }
+};
+const fingers = new Map();
+let pinch, enteredPanelAt = -Infinity;
+function pinchDistance() {
+  const [a,b] = fingers.values();
+  return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+}
+stage.onpointerdown = e => {
+  if (peek || e.target !== stage) return;
+  pointer = e;
+  if (e.button === 1) { e.preventDefault(); toggleLens(); return; }
+  if (e.button !== 0) return;
+  stage.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") fingers.set(e.pointerId,e);
+  if (fingers.size === 2) {
+    pinch = pinchDistance();
+    drag = null;
+  } else if (e.isPrimary) drag = {left:e.clientX,top:e.clientY,x,y};
+  drawLens();
+};
+stage.onpointermove = e => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId,e);
+  if (fingers.size === 2 && pinch) {
+    const [a,b] = fingers.values(), distance = pinchDistance();
+    setZoom(zoom*distance/pinch,{clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2});
+    pinch = distance;
+    return;
+  }
+  pointer = e;
+  if (lens) drawLens();
+  if (!drag || !e.isPrimary || zoom <= 1 || peek || lens) return;
+  x = drag.x + e.clientX - drag.left;
+  y = drag.y + e.clientY - drag.top;
+  draw();
+};
+stage.onpointerleave = () => { pointer = null; glass.hidden = true; };
+stage.onpointercancel = e => { fingers.delete(e.pointerId); drag = null; };
+stage.onpointerup = e => {
+  fingers.delete(e.pointerId);
+  if (!drag || !e.isPrimary) return;
+  const dx = e.clientX-drag.left, dy = e.clientY-drag.top;
+  drag = null;
+  if (lens) return;
+  if (!el("previewBar").hidden) {previews.close();return;}
+  if (zoom <= 1 && Math.abs(dx) > Math.max(45, Math.abs(dy))) step((dx < 0) !== rtl ? 1 : -1);
+  else if (Math.hypot(dx,dy) < 6) {
+    if (full) {
+      enteredPanelAt = e.timeStamp;
+      select(panelAt(e));
+    } else if (!el("exit").hidden || e.pointerType === "touch") {
+      const bounds = stage.getBoundingClientRect();
+      step((e.clientX < bounds.left + bounds.width/2) !== rtl ? -1 : 1);
+    }
+  }
+};
+stage.ondblclick = e => {
+  // The first click on a full page has already entered the selected panel.
+  if (!lens && !full && e.target === stage && e.timeStamp-enteredPanelAt > 500) select(index,true);
+};
+stage.oncontextmenu = e => {
+  if (!el("exit").hidden) {e.preventDefault();focusMode();}
+};
+document.addEventListener("click", e => {
+  if (e.detail) e.target.closest("button")?.blur();
+});
+window.onkeydown = e => {
+  if (document.querySelector("dialog[open]") || e.altKey || e.target === scale) return;
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    const action = {o:e.shiftKey ? actions.openFolder : actions.open,h:actions.home,b:actions.bookmarks,g:actions.jump}[key];
+    if (action) {e.preventDefault();action();}
+    return;
+  }
+  if (key === "escape" && !el("notice").hidden) { dismiss(); return; }
+  if (previews.key(e)) {e.preventDefault();return;}
+  if (!el("previewBar").hidden) return;
+  if (key === " ") {
+    if (e.target.matches("button:focus-visible") && !timer) return;
+    e.preventDefault();
+    if (!e.repeat) timer = setTimeout(() => { peek = true; draw(); },220);
+    return;
+  }
+  if (timer) return;
+  const action = {
+    pagedown:actions.pageNext,pageup:actions.pagePrev,
+    arrowright:rtl?actions.prev:actions.next,arrowleft:rtl?actions.next:actions.prev,
+    g:()=>select(index,!full),f:focusMode,p:()=>sidebar(!showingPages),
+    b:actions.bookmark,e:actions.edit,n:nextVolume,backspace:back,
+    escape:()=>{if(lens)toggleLens();else if(!el("exit").hidden)focusMode();else select(index,true);},
+    z:toggleLens,"[":()=>lens && adjustLens(-1),"]":()=>lens && adjustLens(1),
+    "/":()=>{if(lens){diameter=320;power=2;drawLens();}},
+    "0":fit,"+":actions.plus,"=":actions.plus,"-":actions.minus,
+    "?":()=>modal(actions.help)
+  }[key];
+  if (action) {
+    e.preventDefault();
+    if (!e.repeat || key.startsWith("arrow") || key.startsWith("page") || ["+","=","-","[","]"].includes(key)) action();
+  }
+};
+window.onkeyup = e => { if (e.key === " ") releaseSpace(true); };
+window.onblur = () => { drag = null; fingers.clear(); releaseSpace(false); };
+window.onresize = resize;
 sample();

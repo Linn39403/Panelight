@@ -11,7 +11,9 @@ if [[ ! -x target/$tool/wasm-bindgen ]]; then
 fi
 cargo test --locked web_sample::export -- --ignored --exact
 cwebp -quiet -q 88 "assets/sample/Last Train to Orbit.png" -o dist/web/sample.webp
-CARGO_PROFILE_RELEASE_STRIP=false cargo build --locked --release -p panelight-web --target wasm32-unknown-unknown
+CARGO_PROFILE_RELEASE_STRIP=false cargo build --locked --release -p panelight-web -p panelight-pdf --target wasm32-unknown-unknown
 "target/$tool/wasm-bindgen" --target web --no-typescript --out-dir dist/web --out-name lite \
     target/wasm32-unknown-unknown/release/panelight_web.wasm
-{ cat LICENSE; ./scripts/notices.sh -p panelight-web --target wasm32-unknown-unknown; } > dist/web/licenses.txt
+"target/$tool/wasm-bindgen" --target web --no-typescript --out-dir dist/web --out-name pdf \
+    target/wasm32-unknown-unknown/release/panelight_pdf.wasm
+{ cat LICENSE; ./scripts/notices.sh -p panelight-web -p panelight-pdf --target wasm32-unknown-unknown; } > dist/web/licenses.txt

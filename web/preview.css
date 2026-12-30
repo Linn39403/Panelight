@@ -1,0 +1,40 @@
+#previewBar {
+  position:fixed; inset:auto 0 0; z-index:3; display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px 16px;
+  border-top:1px solid var(--edge); background:#181b23; box-shadow:0 -8px 30px #0005;
+  padding:12px 16px max(10px,env(safe-area-inset-bottom));
+}
+#previewRange { accent-color:var(--gold); min-width:0; margin:0; padding:0; height:36px; cursor:pointer; }
+#previewClose { font-size:22px; padding:0; }
+#previewCount { color:var(--gold); min-width:0; font-variant-numeric:tabular-nums; }
+#previewStrip, #pageThumbs {
+  display:flex; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain;
+  min-width:0; min-height:0; overflow-anchor:none;
+}
+#previewStrip { --step:122px; grid-column:1/-1; height:180px; }
+#pageThumbs { --step:148px; flex:1; flex-direction:column; }
+#previewBar[hidden], #pageThumbs[hidden] { display:none; }
+:is(#previewStrip, #pageThumbs) > div { position:relative; flex:none; }
+:is(#previewStrip, #pageThumbs) button {
+  position:absolute; top:var(--offset); left:0; width:100%; height:calc(var(--step) - 8px);
+  padding:3px; border:2px solid transparent; border-radius:6px; background:var(--ink); outline-offset:-4px;
+}
+:is(#previewStrip, #pageThumbs) button:hover { background:#303543; }
+:is(#previewStrip, #pageThumbs) button[aria-current=true] { border-color:var(--gold); }
+:is(#previewStrip, #pageThumbs) img { width:100%; height:100%; object-fit:contain; }
+:is(#previewStrip, #pageThumbs) img:not([src]) { visibility:hidden; }
+:is(#previewStrip, #pageThumbs) span {
+  position:absolute; top:4px; left:4px; border-radius:4px; min-width:23px;
+  padding:1px 4px; font-size:12px; background:var(--bar);
+}
+:is(#previewStrip, #pageThumbs) [aria-current=true] span { background:var(--gold); color:var(--ink); }
+#previewStrip button { left:calc(var(--offset) + 4px); top:0; width:calc(var(--step) - 8px); height:100%; }
+@media(max-width:820px) {
+  #pageThumbs { --step:64px; flex-direction:row; }
+  #pageThumbs button { left:var(--offset); top:0; width:calc(var(--step) - 4px); height:100%; padding:1px; }
+  #pageThumbs span { top:1px; left:1px; font-size:10px; min-width:14px; padding:1px 3px; }
+}
+@media(max-width:600px), (max-height:500px) {
+  #previewBar { padding:8px 10px max(6px,env(safe-area-inset-bottom)); gap:6px 10px; }
+  #previewStrip { --step:88px; height:124px; }
+}

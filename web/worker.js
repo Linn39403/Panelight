@@ -1,6 +1,6 @@
-import init, { Comic, panels } from "./lite.js";
+import init, { Comic, panels, rtlPanels } from "./lite.js?v=4";
 
-let file, book;
+let file, files, book, pdf, total, current, ahead;
 const reader = new FileReaderSync();
 
 // Rust seeks through the local File without copying the whole comic into Wasm.
@@ -10,23 +10,29 @@ self.readLocal = (offset, bytes) => {
   return chunk.byteLength;
 };
 
-async function readPage(blob) {
+function boxes(bounds) {
+  const result = [];
+  for (let i = 0; i < bounds.length; i += 4) result.push(Array.from(bounds.subarray(i,i+4)));
+  return result;
+}
+
+async function readPage(blob, thumbnail = false) {
   if (!blob.size || blob.size > 64 * 1024 * 1024) throw Error("Choose an image up to 64 MiB.");
   const bitmap = await createImageBitmap(blob);
   try {
     const { width, height } = bitmap;
     const longest = Math.max(width, height);
     if (longest > 16384 || width * height > 48000000) throw Error("This image exceeds the 48 MP or 16,384 pixel limit.");
-    const scale = Math.min(1, 1024 / longest);
+    const scale = Math.min(1, (thumbnail ? 192 : 1024) / longest);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     const canvas = new OffscreenCanvas(w, h);
     const ctx = canvas.getContext("2d", {alpha:false});
     ctx.fillStyle = "white";
     ctx.fillRect(0,0,w,h);
     ctx.drawImage(bitmap,0,0,w,h);
+    if (thumbnail) return canvas.convertToBlob({type:"image/jpeg", quality:0.78});
     const bounds = panels(w, h, ctx.getImageData(0,0,w,h).data);
-    const boxes = [];
-    for (let i = 0; i < bounds.length; i += 4) boxes.push(Array.from(bounds.subarray(i,i+4)));
+    const reversed = boxes(rtlPanels(bounds));
     if (longest > 2048) {
       canvas.width = Math.max(1, Math.round(width * 2048 / longest));
       canvas.height = Math.max(1, Math.round(height * 2048 / longest));
@@ -35,27 +41,77 @@ async function readPage(blob) {
       ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
       blob = await canvas.convertToBlob({type:"image/jpeg",quality:0.94});
     }
-    return {blob, page:[0,0,w,h], panels:boxes};
+    return {blob, page:[0,0,w,h], panels:boxes(bounds), reversed};
   } finally {
     bitmap.close();
   }
 }
 
-self.onmessage = async ({data}) => {
+async function image(number, thumbnail = false) {
+  if (pdf) {
+    const pixels = pdf.page(number - 1, thumbnail ? 192 : 2048);
+    const [w,h] = new Uint16Array(pixels.buffer, pixels.byteOffset, 2);
+    const canvas = new OffscreenCanvas(w,h);
+    const rgba = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset + 4, w*h*4);
+    canvas.getContext("2d").putImageData(new ImageData(rgba,w,h),0,0);
+    return canvas.convertToBlob({type:"image/jpeg",quality:thumbnail ? 0.78 : 0.94});
+  }
+  return files ? files[number-1] : book ? new Blob([book.page(number-1)]) : file;
+}
+
+async function load(number) {
+  return {...await readPage(await image(number)), number, total};
+}
+
+async function handle(data) {
+  const {thumbnail} = data;
+  if (thumbnail) {
+    let blob = null;
+    try {
+      const cached = [current, ahead].find(page => page?.number === thumbnail);
+      if (pdf && !cached) blob = await image(thumbnail, true);
+      else blob = await readPage(cached?.blob ?? await image(thumbnail), true);
+    } catch { /* A broken thumbnail must not interrupt reading. */ }
+    self.postMessage({thumbnail, blob});
+    return;
+  }
+
+  let number = data.number ?? 1;
   try {
-    if (data.file) {
-      await init();
+    if (data.file || data.files) {
+      await init({module_or_path:new URL("./lite_bg.wasm?v=4", import.meta.url)});
       file = data.file;
-      const ext = file.name.split(".").pop().toLowerCase();
-      if (!/^(png|jpg|jpeg|jfif|webp|gif|bmp|apng)$/.test(ext)) {
-        book = new Comic(file.size, ext);
+      files = data.files;
+      if (file) {
+        const ext = file.name.split(".").pop().toLowerCase();
+        if (ext === "pdf") {
+          if (file.size > 256 * 1024 * 1024) throw Error("For PDFs over 256 MiB, use the desktop app.");
+          const module = await import("./pdf.js");
+          await module.default();
+          pdf = new module.Document(new Uint8Array(await file.arrayBuffer()));
+        } else if (!/^(png|jpg|jpeg|jfif|webp|gif|bmp|apng)$/.test(ext)) {
+          book = new Comic(file.size, ext);
+        }
       }
+      total = files?.length ?? book?.pages() ?? pdf?.pages() ?? 1;
+      if (!total) throw Error("No readable pages found.");
+      number = Math.min(total, Math.max(1, number));
     }
-    const image = book ? new Blob([book.page(data.number - 1)]) : file;
-    const result = await readPage(image);
-    self.postMessage({...result, number:data.number, total:book ? book.pages() : 1});
+    if (ahead?.number !== number) ahead = null;
+    current = ahead ?? await load(number);
+    ahead = null;
+    self.postMessage(current);
   } catch (e) {
     const error = typeof e === "string" ? e : e.name === "Error" ? e.message : "Could not read this page. Try another comic or image.";
-    self.postMessage({error, number:data.number});
+    self.postMessage({error, number});
+    return;
   }
-};
+  // Only keep the next prepared page. Report failures only if the reader turns to it.
+  if (number < total) {
+    try { ahead = await load(number+1); } catch { /* Retry on demand. */ }
+  }
+}
+
+// Serialize image decodes so a large scan, a thumbnail and lookahead never pile up.
+let queue = Promise.resolve();
+self.onmessage = ({data}) => { queue = queue.then(() => handle(data)); };
