@@ -26,6 +26,7 @@ use book::Book;
 use eframe::egui::{self, *};
 use std::{path::PathBuf, time::Duration};
 
+const SAMPLE: &str = "sample/Last Train to Orbit.cbz";
 const GOLD: Color32 = Color32::from_rgb(255, 205, 85);
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 8.;

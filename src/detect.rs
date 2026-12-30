@@ -532,15 +532,29 @@ mod tests {
         assert!(hit(0.98, 0.5, 5.).is_empty());
     }
 
-    fn sample() -> RgbImage {
-        image::open(crate::asset("sample/Last Train to Orbit.png"))
-            .unwrap()
-            .to_rgb8()
+    fn sample() -> crate::Book {
+        crate::Book::open(&crate::asset(crate::SAMPLE)).unwrap()
+    }
+
+    #[test]
+    fn sample_panel_counts() {
+        let book = sample();
+        let counts = [5, 4, 4, 5, 5, 5, 5];
+        assert_eq!(book.len(), counts.len());
+        let mut reader = book.reader();
+        for (i, count) in counts.into_iter().enumerate() {
+            let (page, _) = reader.page_limited(i, 2048).unwrap();
+            assert_eq!(detect(&page, false).unwrap().len(), count, "page {}", i + 1);
+        }
+    }
+
+    fn sample_cover() -> RgbImage {
+        sample().reader().page_limited(0, 2048).unwrap().0
     }
 
     #[test]
     fn sample_page() {
-        let image = sample();
+        let image = sample_cover();
         let expected = detect(&image, false).unwrap();
         assert_eq!(
             expected,
@@ -572,7 +586,7 @@ mod tests {
             eprintln!("Comparison skipped, missing RF-DETR model");
             return;
         }
-        let mut image = sample();
+        let mut image = sample_cover();
         // Black-outlined white bubble joining the two middle panels.
         for dy in -55i32..=55 {
             for dx in -55i32..=55 {
@@ -596,7 +610,7 @@ mod tests {
     #[ignore = "run in release mode to measure detection"]
     fn detection_timing() {
         use std::time::Instant;
-        let image = sample();
+        let image = sample_cover();
         let ai = cfg!(feature = "ai") && crate::asset("model/panels.onnx").is_file();
         let start = Instant::now();
         let panels = detect(&image, ai).unwrap();

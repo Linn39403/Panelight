@@ -1,26 +1,33 @@
-use crate::detect;
-use std::{fs, path::Path};
+use crate::{SAMPLE, archive::Archive, detect};
+use std::{fmt::Write, fs, path::Path};
 
 // Generate only the public sample and panel bounds, with no desktop code in the browser.
 #[test]
 #[ignore = "build the GitHub Pages demo"]
-fn export() {
+fn export() -> Result<(), Box<dyn std::error::Error>> {
     let out = Path::new("dist/web");
-    fs::create_dir_all(out).unwrap();
-    let image = image::open("assets/sample/Last Train to Orbit.png")
-        .unwrap()
-        .to_rgb8();
-    let panels = detect::detect(&image, false).unwrap();
-    assert_eq!(panels.len(), 5);
-    let mut reversed = panels.clone();
-    detect::order(&mut reversed, true);
-    let (w, h) = image.dimensions();
-    fs::write(
-        out.join("sample.js"),
-        format!("const samplePage = [0, 0, {w}, {h}];\nconst samplePanels = {panels:?};\nconst sampleReversed = {reversed:?};\n"),
-    )
-    .unwrap();
-    fs::copy("assets/panelight.svg", out.join("panelight.svg")).unwrap();
+    fs::create_dir_all(out)?;
+    let file = fs::File::open(Path::new("assets").join(SAMPLE))?;
+    let mut comic = Archive::open(file, "cbz")?;
+    let mut script = String::from("const samplePages = [\n");
+    for n in 1..=comic.len() {
+        let bytes = comic.page(n - 1)?;
+        let image =
+            image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP)?.into_rgb8();
+        let (w, h) = image.dimensions();
+        let panels = detect::detect(&image, false)?;
+        let mut reversed = panels.clone();
+        detect::order(&mut reversed, true);
+        fs::write(out.join(format!("sample-{n}.webp")), bytes)?;
+        image::imageops::thumbnail(&image, 160, 240).save(out.join(format!("thumb-{n}.jpg")))?;
+        writeln!(
+            script,
+            "  {{page:[0,0,{w},{h}], panels:{panels:?}, reversed:{reversed:?}, src:'sample-{n}.webp', thumb:'thumb-{n}.jpg'}},"
+        )?;
+    }
+    script.push_str("];\n");
+    fs::write(out.join("sample.js"), script)?;
+    fs::copy("assets/panelight.svg", out.join("panelight.svg"))?;
     for name in [
         "index.html",
         "reader.css",
@@ -35,6 +42,7 @@ fn export() {
         "manifest.json",
         "sw.js",
     ] {
-        fs::copy(Path::new("web").join(name), out.join(name)).unwrap();
+        fs::copy(Path::new("web").join(name), out.join(name))?;
     }
+    Ok(())
 }

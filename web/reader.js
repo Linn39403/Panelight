@@ -203,7 +203,7 @@ function showPage(data, state) {
   if (imageUrl) URL.revokeObjectURL(imageUrl);
   imageUrl = data.blob && URL.createObjectURL(data.blob);
   ({page,panels:normalOrder,reversed:reverseOrder,number,total} = data);
-  art.firstChild.src = imageUrl || "sample.webp";
+  art.firstChild.src = imageUrl || data.src;
   if (lens) glass.firstChild.src = art.firstChild.src;
   document.title = book ? "Panelight Lite" : "Last Train to Orbit · Panelight Lite";
   art.firstChild.alt = el("name").textContent = book ? book.name : "Last Train to Orbit";
@@ -253,8 +253,9 @@ function read(source,target,state,input) {
   worker.postMessage({...files,number:target});
 }
 function turn(n,state = {}) {
-  if (!book || pending || n < 1 || n > total || n === number) return;
-  read(book,n,state);
+  if (pending || n < 1 || n > total || n === number) return;
+  if (book) read(book,n,state);
+  else showSample(n,state);
 }
 function initial(id) {
   return {zoom:1,full:phone.matches,rtl:false,previous:null,...library.restore(id)};
@@ -283,12 +284,16 @@ function nextVolume() {
   const [first,...rest] = book.next;
   if (confirm("Open " + first.name + "?")) openComic(first,rest);
 }
+function showSample(n,state) {
+  showPage({...samplePages[n-1],number:n,total:samplePages.length},state);
+}
 function sample() {
   dismiss();
   previews.reset();
   book?.worker.terminate();
   pending = book = null;
-  showPage({page:samplePage,panels:samplePanels,reversed:sampleReversed,number:1,total:1},initial("sample"));
+  const state = initial("sample");
+  showSample(clamp(state.number ?? 1,1,samplePages.length),state);
 }
 for (const id of ["folder","file"]) {
   el(id).onchange = e => {

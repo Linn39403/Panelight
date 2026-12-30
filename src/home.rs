@@ -51,7 +51,7 @@ impl Home {
     fn new(ctx: Context, mut paths: Vec<PathBuf>) -> Self {
         let sample = paths.is_empty();
         if sample {
-            paths.push(asset("sample/Last Train to Orbit.png"));
+            paths.push(asset(SAMPLE));
         }
         // One visible cover at a time, without a reader or panel detector per book.
         let (request, jobs) = mpsc::channel::<PathBuf>();
@@ -108,7 +108,13 @@ impl Home {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(8.);
-                ui.label(RichText::new("Recently opened").size(28.).strong());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Recently opened").size(28.).strong());
+                    ui.add_space(8.);
+                    if ui.button("Read sample").clicked() {
+                        action = Some((asset(SAMPLE), false));
+                    }
+                });
                 ui.add_space(14.);
                 let gap = 24.;
                 let width = ui.available_width();

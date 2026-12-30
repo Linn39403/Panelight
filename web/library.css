@@ -8,7 +8,7 @@
 @media (min-width:620px) {
   #homeDialog:not(:has(.library-grid)) {
     padding-left:166px; min-height:224px; padding-top:36px;
-    background:var(--bar) url(sample.webp) 24px center / 118px auto no-repeat;
+    background:var(--bar) url(thumb-1.jpg) 24px center / 118px auto no-repeat;
   }
 }
 .library-actions { display:flex; flex-wrap:wrap; gap:8px; }

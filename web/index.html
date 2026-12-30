@@ -8,15 +8,15 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=8">
+  <link rel="stylesheet" href="reader.css?v=9">
   <link rel="stylesheet" href="preview.css?v=4">
-  <link rel="stylesheet" href="library.css?v=4">
+  <link rel="stylesheet" href="library.css?v=5">
   <link rel="stylesheet" href="editor.css?v=4">
-  <script defer src="sample.js?v=4"></script>
-  <script defer src="preview.js?v=4"></script>
+  <script defer src="sample.js?v=5"></script>
+  <script defer src="preview.js?v=5"></script>
   <script defer src="library.js?v=7"></script>
   <script defer src="editor.js?v=4"></script>
-  <script defer src="reader.js?v=8"></script>
+  <script defer src="reader.js?v=9"></script>
 </head>
 <body>
   <header>
@@ -58,7 +58,7 @@
     <div id="pageThumbs" hidden></div>
   </nav>
   <main id="stage" aria-label="Comic reader">
-    <div id="art"><img src="sample.webp" alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
+    <div id="art"><img alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
     <div id="tintOverlay" aria-hidden="true"></div>
     <div id="focusProgress" aria-hidden="true"><div></div></div>
     <div id="glass" hidden><img alt="" draggable="false"></div>
@@ -77,13 +77,13 @@
       <button id="jump" title="Jump to page · Ctrl+G">1 / 1</button>
       <button id="pageNext" aria-label="Next page" title="Next page · PgDn">›</button>
       <button id="preview" title="Browse page strip · T" aria-keyshortcuts="T">Preview</button>
+      <input id="scrubber" type="range" min="1" max="1" value="1" aria-label="Page scrubber" title="Drag to jump to a page" hidden>
     </div>
     <div class="steps">
       <button id="prev" aria-label="Previous panel" title="Previous panel">‹</button>
       <output id="count" aria-live="polite" title="Current panel"></output>
       <button id="next" aria-label="Next panel" title="Next panel">›</button>
     </div>
-    <input id="scrubber" type="range" min="1" max="1" value="1" aria-label="Page scrubber" title="Drag to jump to a page" hidden>
     <div class="zoom">
       <button id="lens" title="Circular magnifier · Z or middle-click" aria-keyshortcuts="Z">Lens</button>
       <button id="minus" aria-label="Zoom out" title="Zoom out · −">−</button>

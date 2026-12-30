@@ -38,8 +38,6 @@ jobs:
       - name: Build the sample and the local file reader
         run: |
           rustup target add wasm32-unknown-unknown
-          sudo apt-get update -qq
-          sudo apt-get install -y webp
           ./scripts/build-web.sh
       - name: Test the browser module
         run: node web/check.mjs

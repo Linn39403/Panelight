@@ -91,7 +91,7 @@ const previews = (() => {
       const node = old.get(n) || button(n);
       node.style.setProperty("--offset", (position(n) - 1) * step + pad + "px");
       node.setAttribute("aria-current", n === selected);
-      const src = book ? cache.get(n)?.url : "sample.webp";
+      const src = book ? cache.get(n)?.url : samplePages[n-1].thumb;
       if (src && node.firstChild.getAttribute("src") !== src) node.firstChild.src = src;
       if (!node.parentNode) track.insertBefore(node, track.children[n-first] || null);
     }

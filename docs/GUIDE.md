@@ -1,6 +1,6 @@
 # Panelight 0.4.0 guide
 
-A Linux-first offline comic reader written in Rust. The two editions share the same controls and original five-panel sample.
+A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
 - **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
 - **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts.
@@ -23,7 +23,7 @@ On Linux, run `./desktop.sh install` from an extracted package to add that editi
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
 
-Run `./panelight` without a filename to see **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume. On first launch you can open your own comic or try the bundled sample.
+Run `./panelight` without a filename to see Home. Choose **Read sample** on the welcome screen or beside **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume.
 
 ## Opening large comics
 
@@ -114,7 +114,7 @@ cargo test --release --features ai detection_timing -- --ignored --nocapture
 
 ### Browser demo
 
-On x86-64 Linux, install `cwebp` (Ubuntu package `webp`) and Node.js 22.12 or later. The build script downloads a pinned wasm-bindgen binary and checks its SHA-256 digest.
+On x86-64 Linux, install Node.js 22.12 or later. The build script downloads a pinned wasm-bindgen binary and checks its SHA-256 digest. It extracts the same WebP pages used by desktop, generates small thumbnails and computes both reading orders.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -138,4 +138,4 @@ Both detectors return rectangles in page coordinates. Reading order is determine
 
 ## Credits
 
-Panel detection in the AI edition uses [Manga Panel Detector by forkger](https://huggingface.co/forkger/manga-panel-rfdetr), trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). Keep the model LICENSE and NOTICE with the weights. Training images are not included. The sample [Last Train to Orbit](../assets/sample/Last%20Train%20to%20Orbit.png) was created with the built-in image generation tool using [this prompt](../assets/sample/SAMPLE_PROMPT.txt).
+Panel detection in the AI edition uses [Manga Panel Detector by forkger](https://huggingface.co/forkger/manga-panel-rfdetr), trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). Keep the model LICENSE and NOTICE with the weights. Training images are not included. The sample [Last Train to Orbit](../assets/sample/Last%20Train%20to%20Orbit.cbz) was created with the built-in image generation tool using [these page prompts](../assets/sample/ART_PROMPTS.md).

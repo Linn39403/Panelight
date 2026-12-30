@@ -1,17 +1,18 @@
 "use strict";
-const CACHE = "panelight-v8";
+importScripts("./sample.js?v=5");
+const CACHE = "panelight-v9";
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
   "./panelight.svg",
-  "./sample.js?v=4",
-  "./sample.webp",
-  "./reader.css?v=8",
-  "./reader.js?v=8",
+  "./sample.js?v=5",
+  ...samplePages.flatMap(p => [p.src, p.thumb]),
+  "./reader.css?v=9",
+  "./reader.js?v=9",
   "./preview.css?v=4",
-  "./preview.js?v=4",
-  "./library.css?v=4",
+  "./preview.js?v=5",
+  "./library.css?v=5",
   "./library.js?v=7",
   "./editor.css?v=4",
   "./editor.js?v=4"
@@ -24,7 +25,7 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith("panelight-") && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

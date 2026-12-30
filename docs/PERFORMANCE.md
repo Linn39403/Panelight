@@ -73,7 +73,7 @@ The stripped Linux executables grew by 35,648 bytes for Lite and 36,256 bytes fo
 
 ## Initial detector trial
 
-Intel Core Ultra 7 165U, Ubuntu 24.04 x86-64, 1024 × 1536 RGB sample. Timings exclude file decoding, rendering and UI work. Each run is a separate release test process pinned to logical CPU 0 with `taskset -c 0`. The AI edition normally permits up to two inference threads. Memory is the resident set of the complete app seven seconds after starting in Xvfb with software rendering, pinned to logical CPU 4. Graphics drivers and shared libraries affect these figures.
+This trial used the original single-page PNG, now page one of the seven-page demo. Intel Core Ultra 7 165U, Ubuntu 24.04 x86-64, 1024 × 1536 RGB sample. Timings exclude file decoding, rendering and UI work. Each run is a separate release test process pinned to logical CPU 0 with `taskset -c 0`. The AI edition normally permits up to two inference threads. Memory is the resident set of the complete app seven seconds after starting in Xvfb with software rendering, pinned to logical CPU 4. Graphics drivers and shared libraries affect these figures.
 
 | Measure | Lite | AI |
 | --- | ---: | ---: |
@@ -86,7 +86,7 @@ Intel Core Ultra 7 165U, Ubuntu 24.04 x86-64, 1024 × 1536 RGB sample. Timings e
 
 These are single-machine measurements. Repeat with representative books on lower-end hardware before setting system requirements. Both editions wait for input while idle. The displayed panel changes without another detector call on the same page.
 
-See [the guide](GUIDE.md#source-builds) for the commands. The extra test bubble exists only in the detector test. The packaged sample is unchanged.
+See [the guide](GUIDE.md#source-builds) for the commands. The extra test bubble exists only in the detector test.
 
 ## Prepared page turns
 

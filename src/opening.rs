@@ -263,7 +263,7 @@ mod tests {
         reader.open(&ctx, "tests/fixtures/pages.cbr".into());
         wait(&mut reader, &ctx);
         let texture = reader.current.texture.as_ref().unwrap().id();
-        reader.open(&ctx, asset("sample/Last Train to Orbit.png"));
+        reader.open(&ctx, asset(SAMPLE));
         reader.poll_open(&ctx);
         reader.opening.cancel();
         wait(&mut reader, &ctx);
