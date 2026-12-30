@@ -590,8 +590,8 @@ impl Reader {
                     .spacing([18., 6.])
                     .show(ui, |ui| {
                         for (key, desc) in [
-                            ("← → / Wheel", "Step panels or pan when zoomed"),
-                            ("↑ ↓", "Pan vertically when zoomed"),
+                            ("Left / Right / Wheel", "Step panels or pan when zoomed"),
+                            ("Up / Down", "Pan vertically when zoomed"),
                             ("Space", "Tap to advance · Hold to peek"),
                             ("PgUp / PgDn", "Previous / next page"),
                             ("G / Esc", "Toggle Guided & Full page"),
@@ -1000,6 +1000,16 @@ fn mode(ui: &mut Ui, label: &str, active: bool) -> bool {
     ui.add(button).clicked()
 }
 
+// Draw symbols directly because egui's bundled font lacks several toolbar glyphs.
+fn icon_button(ui: &mut Ui, label: &str, paint: impl FnOnce(&Painter, Pos2, Color32)) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(30., 28.), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), label));
+    let style = ui.style().interact(&response);
+    ui.painter().rect_filled(rect, 6, style.weak_bg_fill);
+    paint(ui.painter(), rect.center(), style.fg_stroke.color);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 fn segmented(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     Frame::NONE
         .fill(INK)
@@ -1026,18 +1036,38 @@ impl Reader {
             };
             let compact = ui.available_width() < 920. && self.book.is_some();
             if self.book.is_some() {
-                if ui
-                    .button("←")
+                let back = icon_button(ui, "Back to Home", |p, c, color| {
+                    let stroke = Stroke::new(1.8, color);
+                    let tip = c - vec2(8., 0.);
+                    p.line_segment([tip, c + vec2(8., 0.)], stroke);
+                    for y in [-6., 6.] {
+                        p.line_segment([tip, tip + vec2(6., y)], stroke);
+                    }
+                });
+                if back
                     .on_hover_text(format!("Back to recently opened · {cmd}+H"))
                     .clicked()
                 {
                     self.go_home();
                 }
-                if ui
-                    .button(if self.sidebar_open { "◧" } else { "□" })
-                    .on_hover_text("Toggle sidebar · Tab")
-                    .clicked()
-                {
+                let label = if self.sidebar_open {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                };
+                let sidebar = icon_button(ui, label, |p, c, color| {
+                    let frame = Rect::from_center_size(c, vec2(18., 15.));
+                    p.rect_stroke(frame, 3, (1.5, color), StrokeKind::Inside);
+                    p.line_segment([c + vec2(-3., -7.), c + vec2(-3., 7.)], (1.5, color));
+                    if self.sidebar_open {
+                        p.rect_filled(
+                            Rect::from_center_size(c - vec2(6., 0.), vec2(4., 12.)),
+                            1,
+                            color,
+                        );
+                    }
+                });
+                if sidebar.on_hover_text(format!("{label} · Tab")).clicked() {
                     self.sidebar_open = !self.sidebar_open;
                 }
             }
@@ -1097,10 +1127,12 @@ impl Reader {
                 if self.book.is_none() {
                     return;
                 }
-                let more = ui
-                    .button("⋯")
-                    .on_hover_text("Open file, folder & actions")
-                    .on_hover_cursor(CursorIcon::PointingHand);
+                let more = icon_button(ui, "More actions", |p, c, color| {
+                    for x in [-6., 0., 6.] {
+                        p.circle_filled(c + vec2(x, 0.), 1.8, color);
+                    }
+                })
+                .on_hover_text("Open file, folder & actions");
                 Popup::from_toggle_button_response(&more)
                     .align(RectAlign::BOTTOM_END)
                     .gap(6.)
@@ -1304,7 +1336,7 @@ impl Reader {
         if self.before_jump.is_some()
             && self.filmstrip.is_none()
             && ui
-                .add_sized([128., 28.], Button::new("↩ Back to reading"))
+                .add_sized([128., 28.], Button::new("Back to reading"))
                 .on_hover_text("Return to the view before your last jump · Backspace")
                 .clicked()
         {

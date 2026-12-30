@@ -1,6 +1,6 @@
 # Linux trial measurements
 
-## Unreleased reader changes
+## v0.5.0 reader changes
 
 We compared local release builds immediately before and after the decoding and detection changes. These are medians in MiB using the same six-page CBZ and Home procedure described below. See [the individual runs](RAM.csv) under `before-reader` and `after-reader`.
 

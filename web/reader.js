@@ -351,7 +351,7 @@ function setFitWidth() { fitWidth = true; x = 0; y = 1e9; setZoom(1); }
 function toggleSidebar() {
   sidebarOpen = !sidebarOpen;
   document.body.classList.toggle("no-sidebar", !sidebarOpen);
-  el("sidebarToggle").textContent = sidebarOpen ? "◧" : "□";
+  el("sidebarToggle").setAttribute("aria-expanded",sidebarOpen);
   resize();
 }
 function applyTint() {

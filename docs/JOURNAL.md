@@ -1,7 +1,10 @@
 # Panelight development journal
 
-## Unreleased
+## 0.5.0
 
+- Back, Sidebar, More actions and Bookmarks now use drawn icons so they remain visible when the font lacks those symbols.
+- Desktop opens image-based EPUB files and reads title and manga direction from ComicInfo.xml in ZIP archives. More actions can export panels as a JPEG CBZ and import or export panel edits.
+- Added vertical scrolling in full-page view, brightness and warmth controls, and a macOS app bundle.
 - Lite keeps tall speech balloons with their artwork in short rows when narrow spaces between lines look like panel gutters.
 - **Read sample** opens all seven pages of *Last Train to Orbit* in Lite, AI and the web reader. On desktop, the button stays available beside **Recently opened**. The web demo includes page previews and caches the story for offline reading.
 - Added Fit width (`2`, aligned to the top) with `0`/`1` to reset, arrow-key panning when zoomed in, a subtle reading progress bar in Focus mode, two-page spread mode (`S` in full-page view), RTL inheritance when opening the Next volume, and an ImageNet normalization lookup table for AI detection.
@@ -10,7 +13,7 @@
 - Lite and AI check for overlapping dialogue on a grayscale preview. Web Lite skips the intermediate RGB copy, and AI reuses its model input buffer.
 - Desktop PDFs have the same 256 MiB file limit as web PDFs. The desktop page worker reuses PDF rendering resources for consecutive renders of the same page.
 - Next volume follows file symlinks. Concurrent saves use distinct temporary files. New Windows installs use AppData for settings and reading history.
-- Desktop Lite, AI and the web reader underline keyboard shortcuts on buttons, including the full combinations for Home, Open file and Folder. The web Home dialog now accepts the file and folder shortcuts.
+- Press **?** to see shortcuts. The web Home dialog now accepts the file and folder shortcuts.
 - The web reader now uses Lite’s toolbar, panel and page sidebar, preview strip, zoom controls, circular lens, focus mode and panel editor. It supports right-to-left reading, bookmarks, resume and recent covers in the current tab.
 - The browser opens image folders, multiple volumes and PDFs locally. The PDF renderer downloads only when needed. The worker prepares one page ahead and generates thumbnails on demand.
 - Lite and AI check for dialogue across aligned rows. When a speech balloon covers the gap, guided reading can keep it whole with the panel below.

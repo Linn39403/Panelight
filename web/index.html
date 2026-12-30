@@ -8,7 +8,7 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=9">
+  <link rel="stylesheet" href="reader.css?v=11">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=5">
   <link rel="stylesheet" href="editor.css?v=4">
@@ -16,12 +16,16 @@
   <script defer src="preview.js?v=5"></script>
   <script defer src="library.js?v=7"></script>
   <script defer src="editor.js?v=4"></script>
-  <script defer src="reader.js?v=10"></script>
+  <script defer src="reader.js?v=11"></script>
 </head>
 <body>
   <header>
-    <button id="home" title="Recently opened · Ctrl+H" aria-label="Home" aria-keyshortcuts="Control+H Meta+H">←</button>
-    <button id="sidebarToggle" title="Toggle sidebar · Tab" aria-label="Toggle sidebar" aria-keyshortcuts="Tab">◧</button>
+    <button id="home" title="Recently opened · Ctrl+H" aria-label="Home" aria-keyshortcuts="Control+H Meta+H">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg>
+    </button>
+    <button id="sidebarToggle" title="Toggle sidebar · Tab" aria-label="Toggle sidebar" aria-expanded="true" aria-keyshortcuts="Tab">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/><path fill="currentColor" stroke="none" d="M3 5h6v14H3z"/></svg>
+    </button>
     <div class="brand"><img src="panelight.svg" width="28" height="28" alt=""><span>Panelight</span><b>LITE</b></div>
     <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.epub,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
     <input type="file" hidden multiple id="folder" webkitdirectory>
@@ -48,7 +52,9 @@
         <button id="bookmark" aria-label="Toggle bookmark" title="Toggle bookmark · B" aria-keyshortcuts="B">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20l-7-5-7 5z"/></svg>
         </button>
-        <button id="bookmarks" aria-label="Bookmarks" title="Show bookmarks · Ctrl+B">≡</button>
+        <button id="bookmarks" aria-label="Bookmarks" title="Show bookmarks · Ctrl+B">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h.5M4 12h.5M4 18h.5M9 6h11M9 12h11M9 18h11"/></svg>
+        </button>
         <button id="edit" title="Edit panels · E" aria-keyshortcuts="E">Edit</button>
       </div>
       <button id="volume" hidden title="Next volume · N" aria-keyshortcuts="N">Next volume</button>

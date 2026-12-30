@@ -79,9 +79,9 @@ elif [[ $platform == macOS-arm64 ]]; then
     <key>CFBundleIdentifier</key>
     <string>io.github.linn39403.panelight.$id_edition</string>
     <key>CFBundleVersion</key>
-    <string>${version:-0.4.0}</string>
+    <string>${version:?Missing package version}</string>
     <key>CFBundleShortVersionString</key>
-    <string>${version:-0.4.0}</string>
+    <string>${version}</string>
     <key>CFBundleExecutable</key>
     <string>panelight</string>
     <key>CFBundlePackageType</key>

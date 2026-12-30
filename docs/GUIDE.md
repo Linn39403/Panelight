@@ -1,4 +1,4 @@
-# Panelight 0.4.0 guide
+# Panelight 0.5.0 guide
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
@@ -15,13 +15,13 @@ Use the Lite controls below, or press **?** for browser shortcuts. On a phone, t
 
 ## Desktop app
 
-Extract the entire archive and keep the assets directory beside the executable. On Linux and macOS, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Linux is the primary desktop. The Windows x64 and Apple Silicon macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
+Extract the entire archive. On Linux, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Keep the assets directory beside the executable. On Apple Silicon, open the bundled Panelight Lite or Panelight AI app. Linux is the primary desktop. The Windows and macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
 
 [Guided reading](screenshots/reader.png) · [Panel editor](screenshots/editor.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
 
 On Linux, run `./desktop.sh install` from an extracted package to add that edition to **Open With** for the current user. This uses GNU `env` and leaves your chosen default apps in place. Keep the package folder or rerun the command after moving it. Use `./desktop.sh uninstall` to remove the launcher.
 
-Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). A folder opens its direct image files in natural order. All four comic formats open directly without extracting files to disk.
+Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, image-based EPUB, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). Panelight reads EPUB images in filename order. A folder opens its direct image files in natural order.
 
 Run `./panelight` without a filename to see Home. Choose **Read sample** on the welcome screen or beside **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume.
 
@@ -37,11 +37,11 @@ Detail can take a moment to appear while the next page is being prepared. The li
 
 ## Controls
 
-Underlined keys on buttons show their shortcuts. Press Esc for Full page, T for Preview, F for Focus or Z for Lens. P switches between Panels and Pages. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
+Use the back arrow to return Home and the button beside it to show or hide the sidebar. The three dots beside the gear open **More actions**, including file and folder selection, import, export and keyboard shortcuts. Press **?** for the shortcut list. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
 
 | Action | Control |
 | --- | --- |
-| Return to recently opened comics | Home in the toolbar or Ctrl+H |
+| Return to recently opened comics | Back arrow in the toolbar or Ctrl+H |
 | Remove an entry | Hover over the cover and click the ×. The comic and reading position stay intact. |
 | Move through panels or pages | Right for next, Left for previous. Right-to-left mode reverses the arrows. Tap Space to advance in either mode. |
 | Peek at the whole page | Hold Space for 220 ms. In Guided view a gold outline marks the current panel. Release to return to the same zoom and pan. |
@@ -50,13 +50,14 @@ Underlined keys on buttons show their shortcuts. Press Esc for Full page, T for 
 | Visit a bookmark | Click Bookmarks or press Ctrl+B. Choose an entry to jump, or click Remove to delete it. Escape closes the list. |
 | Use the wheel over the comic | Up acts like Left, down acts like Right. Over the sidebar, the wheel scrolls the list. |
 | Browse a horizontal preview | Click Preview or press T. Hover near either end of the thumbnail row to scroll, faster toward the edge. Move back to the middle to stop. You can also use the wheel, arrow keys or slider. Click a thumbnail or press Enter to jump. Escape cancels. |
-| Show the page sidebar | Choose Pages or press P, then click a numbered thumbnail. Press P again to return to Panels. |
+| Show the page sidebar | Tab shows or hides the sidebar. Choose Pages or press P, then click a numbered thumbnail. Press P again to return to Panels. |
 | Jump to a page | Click the page counter or press Ctrl+G. Enter a page number and press Enter or click Go. Escape cancels. |
 | Return after a jump | Press Backspace or click Back to reading. Panelight restores one previous view, including zoom and pan, after a page jump, thumbnail selection or bookmark visit. Ordinary page turns leave it available. |
 | Correct individual panels | Press E or click Edit panels. Use Merge with next to fix a mistaken split. |
 | Find the next volume | On the last panel or final full page of an archive or PDF, press N or click Next volume. Check the suggested filename. Press Enter to open or Escape to cancel. |
 | Switch guided and full-page views | G, or double-click a panel |
 | Toggle two-page spread | S or click Spread in full-page view. Uses the prepared next page and respects reading direction. |
+| Toggle vertical scrolling | V or click Scroll in full-page view. |
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
 | Change reading order | Click the direction at top right. Next volume inherits it for unread books. |

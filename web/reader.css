@@ -11,6 +11,8 @@ body > header, body > footer { background:var(--bar); padding:0 14px; }
 body > header { grid-area:bar; border-bottom:1px solid var(--edge); white-space:nowrap; }
 .brand { font-size:18px; letter-spacing:-.3px; gap:5px; margin-right:6px; }
 .brand img { margin-left:-4px; width:28px; height:28px; }
+#home,#sidebarToggle { width:30px; padding:0; }
+#sidebarToggle[aria-expanded=false] path[fill] { display:none; }
 .brand b { font-size:11px; font-weight:550; color:var(--gold); margin-left:2px; }
 #name { font-size:14px; font-weight:500; min-width:0; margin:0 auto 0 6px; text-overflow:ellipsis; overflow:hidden; color:#f0f2f7; }
 .segmented { display:inline-flex; align-items:center; gap:2px; padding:2px; border-radius:7px; background:var(--ink); border:1px solid var(--edge); }
@@ -164,7 +166,7 @@ dt { color:var(--gold); }
 }
 @media(max-height:500px) and (orientation:landscape) {
   body { grid-template:"bar" 42px "stage" minmax(0,1fr) "foot" 44px / 100%; }
-  body > nav { display:none; }
+  body > nav, #sidebarToggle { display:none; }
   body > footer { display:flex; }
   #pages { justify-content:flex-start; }
   #scrubber { display:none; }

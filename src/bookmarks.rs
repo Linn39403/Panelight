@@ -111,11 +111,13 @@ impl Reader {
         {
             self.toggle_bookmark(ui.ctx(), p);
         }
-        if ui
-            .add_sized([28., 26.], Button::new("≡"))
-            .on_hover_text("Show bookmarks · Ctrl+B")
-            .clicked()
-        {
+        let list = icon_button(ui, "Show bookmarks", |p, c, color| {
+            for y in [-5., 0., 5.] {
+                p.circle_filled(c + vec2(-7., y), 1.2, color);
+                p.line_segment([c + vec2(-3., y), c + vec2(7., y)], (1.6, color));
+            }
+        });
+        if list.on_hover_text("Show bookmarks · Ctrl+B").clicked() {
             self.open_bookmarks();
         }
     }
