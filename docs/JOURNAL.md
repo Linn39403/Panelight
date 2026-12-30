@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop Lite and AI now accept `+`, `=` and `-` for zoom, matching the web reader. The keyboard and toolbar use the same zoom steps and limits.
 - Page turns and thumbnails can decode in parallel. ZIP and tar readers reserve up to 4 MiB for each entry before reading it. Transparent pages are composited onto white in place before resizing.
 - Lite and AI check for overlapping dialogue on a grayscale preview. Web Lite skips the intermediate RGB copy, and AI reuses its model input buffer.
 - Desktop PDFs have the same 256 MiB file limit as web PDFs. The desktop page worker reuses PDF rendering resources for consecutive renders of the same page.

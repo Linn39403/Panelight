@@ -331,6 +331,14 @@ impl Reader {
         self.zoom = 1.;
     }
 
+    fn zoom_in(&mut self) {
+        self.zoom = (self.zoom * 1.25).min(MAX_ZOOM);
+    }
+
+    fn zoom_out(&mut self) {
+        self.zoom = (self.zoom / 1.25).max(MIN_ZOOM);
+    }
+
     fn select(&mut self, index: usize) {
         self.guided = true;
         self.reveal_panel = true;
@@ -539,7 +547,11 @@ impl Reader {
             self.guided = !pressed(Key::Escape) && !self.guided;
             self.recenter();
         }
-        if pressed(Key::Num0) {
+        if shortcut(Key::Plus) || shortcut(Key::Equals) {
+            self.zoom_in();
+        } else if shortcut(Key::Minus) {
+            self.zoom_out();
+        } else if pressed(Key::Num0) {
             self.fit()
         }
     }
@@ -1083,16 +1095,18 @@ impl Reader {
                 }
                 if ui
                     .add_enabled(self.zoom < MAX_ZOOM, Button::new("+"))
+                    .on_hover_text("Zoom in · + or =")
                     .clicked()
                 {
-                    self.zoom = (self.zoom * 1.25).min(MAX_ZOOM);
+                    self.zoom_in();
                 }
                 self.zoom_control(ui);
                 if ui
                     .add_enabled(self.zoom > MIN_ZOOM, Button::new("−"))
+                    .on_hover_text("Zoom out · −")
                     .clicked()
                 {
-                    self.zoom = (self.zoom / 1.25).max(MIN_ZOOM);
+                    self.zoom_out();
                 }
                 if self.lens.button(ui) {
                     self.toggle_lens();

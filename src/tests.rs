@@ -220,6 +220,33 @@ fn extra_detail_tracks_the_view_without_changing_panels_or_lookahead() {
 }
 
 #[test]
+fn zoom_keys_follow_toolbar_steps_and_limits() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    for (start, key, modifiers, expected) in [
+        (1., Key::Plus, Modifiers::SHIFT, 1.25),
+        (1., Key::Equals, Modifiers::NONE, 1.25),
+        (1., Key::Minus, Modifiers::NONE, 0.8),
+        (7., Key::Plus, Modifiers::NONE, MAX_ZOOM),
+        (0.3, Key::Minus, Modifiers::NONE, MIN_ZOOM),
+        (1., Key::Minus, Modifiers::COMMAND, 1.),
+    ] {
+        reader.zoom = start;
+        let mut input = RawInput::default();
+        input.events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+            .drop_without_applying_deltas();
+        assert_eq!(reader.zoom, expected);
+    }
+}
+
+#[test]
 fn typing_zoom_does_not_trigger_reader_shortcuts() {
     let ctx = Context::default();
     let mut reader = fixture(&ctx);
@@ -227,6 +254,8 @@ fn typing_zoom_does_not_trigger_reader_shortcuts() {
     reader.zoom_edit = Some(String::new());
     ctx.memory_mut(|m| m.request_focus(Id::new("zoom-percent")));
     for (key, text, expected) in [
+        (Key::Plus, "", 1.5),
+        (Key::Minus, "", 1.5),
         (Key::Num0, "80%", 1.5),
         (Key::Enter, "", 0.8),
         (Key::Escape, "", 0.8),
