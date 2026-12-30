@@ -723,3 +723,23 @@ fn sidebar_help_and_scroll_mode_toggles() {
     press(&mut reader, Key::S);
     assert!(reader.spread && !reader.scroll_mode);
 }
+
+#[test]
+fn export_panels_cbz_writes_cropped_panel_pages() {
+    let book = Book::open(std::path::Path::new("tests/fixtures/pages.cbr")).unwrap();
+    let (w, h) = book.reader().page_limited(0, 4096).unwrap().0.dimensions();
+    let mut layouts = progress::Layouts::new();
+    layouts.insert(
+        0,
+        progress::Layout {
+            size: [w as usize, h as usize],
+            panels: vec![[0, 0, w / 2, h], [w / 2, 0, w, h]],
+        },
+    );
+    let out = std::env::temp_dir().join(format!("panelight-export-{}.cbz", std::process::id()));
+    let count = export::panels_to_cbz(&book, &layouts, false, false, &out, None).unwrap();
+    assert_eq!(count, 3);
+    let exported = Book::open(&out).unwrap();
+    assert_eq!(exported.len(), 3);
+    std::fs::remove_file(out).unwrap();
+}

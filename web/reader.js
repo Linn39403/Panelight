@@ -271,7 +271,7 @@ function openComic(input, next = []) {
 function openFiles(list, folder = false) {
   const order = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
   const sorted = Array.from(list).filter(f=>!f.name.startsWith(".")).sort((a,b)=>order.compare(a.name,b.name));
-  const volumes = sorted.filter(f=>/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|pdf)$/i.test(f.name));
+  const volumes = sorted.filter(f=>/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|epub|pdf)$/i.test(f.name));
   if (!folder && volumes.length) return openComic(volumes[0],volumes.slice(1));
   const images = sorted.filter(f=>/\.(png|jpg|jpeg|jfif|apng|gif|bmp|webp)$/i.test(f.name)
     && (!folder || f.webkitRelativePath.split("/").length === 2));

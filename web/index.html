@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1">
-  <meta name="theme-color" content="#1e212a">
+  <meta name="theme-color" content="#181b23">
+  <link rel="manifest" href="manifest.json">
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
@@ -22,7 +23,7 @@
     <button id="home" title="Recently opened · Ctrl+H" aria-label="Home" aria-keyshortcuts="Control+H Meta+H">←</button>
     <button id="sidebarToggle" title="Toggle sidebar · Tab" aria-label="Toggle sidebar" aria-keyshortcuts="Tab">◧</button>
     <div class="brand"><img src="panelight.svg" width="28" height="28" alt=""><span>Panelight</span><b>LITE</b></div>
-    <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
+    <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.epub,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
     <input type="file" hidden multiple id="folder" webkitdirectory>
     <h1 id="name"></h1>
     <button id="open" title="Open comic or image · Ctrl+O" aria-keyshortcuts="Control+O Meta+O">Open</button>
@@ -141,5 +142,6 @@
   <dialog id="marksDialog" aria-label="Bookmarks"></dialog>
   <dialog id="editDialog" aria-label="Edit panels"></dialog>
   <noscript>Enable JavaScript for guided reading.</noscript>
+  <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 </body>
 </html>

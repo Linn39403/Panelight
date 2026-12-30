@@ -98,7 +98,7 @@ fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
 const HISTORY_LEN: usize = 12;
 const LIST_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub size: [usize; 2],
     pub panels: Vec<crate::detect::Rect>,

@@ -32,6 +32,8 @@ fn export() {
         "editor.js",
         "library.css",
         "library.js",
+        "manifest.json",
+        "sw.js",
     ] {
         fs::copy(Path::new("web").join(name), out.join(name)).unwrap();
     }

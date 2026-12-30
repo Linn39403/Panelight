@@ -8,6 +8,7 @@ mod book;
 mod bookmarks;
 mod detect;
 mod editor;
+mod export;
 mod filmstrip;
 mod home;
 mod lens;
@@ -97,6 +98,15 @@ fn main() -> eframe::Result {
     )
 }
 
+type ExportProgress = std::sync::Arc<(
+    std::sync::atomic::AtomicUsize,
+    std::sync::atomic::AtomicUsize,
+)>;
+type ExportStatus = (
+    ExportProgress,
+    std::sync::mpsc::Receiver<Result<usize, String>>,
+);
+
 struct Reader {
     opening: opening::Opening,
     home: Option<home::Home>,
@@ -122,6 +132,8 @@ struct Reader {
     reveal_panel: bool,
     wheel_delta: f32,
     jump: Option<String>,
+    current_path: Option<PathBuf>,
+    export_status: Option<ExportStatus>,
     title: String,
     page: usize,
     current: Page,
@@ -170,6 +182,8 @@ impl Reader {
             reveal_panel: true,
             wheel_delta: 0.,
             jump: None,
+            current_path: None,
+            export_status: None,
             title: String::new(),
             page: 0,
             current: Page::default(),
@@ -491,6 +505,45 @@ impl Reader {
         {
             self.error = Some(format!("Could not export panel edits. {e}"));
         }
+    }
+
+    fn export_cbz(&mut self, ctx: &Context) {
+        if self.export_status.is_some() {
+            return;
+        }
+        let Some(src) = self.current_path.clone() else {
+            return;
+        };
+        let default_name = format!("{} (panels).cbz", self.title);
+        let Some(out) = rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .add_filter("Comic archive (CBZ)", &["cbz"])
+            .save_file()
+        else {
+            return;
+        };
+        let layouts = self.layouts.clone();
+        let rtl = self.rtl;
+        let ai = self.ai;
+        let total = self.book.as_ref().map_or(0, |b| b.len);
+        let progress = std::sync::Arc::new((
+            std::sync::atomic::AtomicUsize::new(0),
+            std::sync::atomic::AtomicUsize::new(total),
+        ));
+        let worker_progress = progress.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.export_status = Some((progress, rx));
+        let repaint_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = Book::open(&src).and_then(|book| {
+                worker_progress
+                    .1
+                    .store(book.len(), std::sync::atomic::Ordering::Relaxed);
+                export::panels_to_cbz(&book, &layouts, rtl, ai, &out, Some(&worker_progress.0))
+            });
+            let _ = tx.send(result);
+            repaint_ctx.request_repaint();
+        });
     }
 
     fn import_edits(&mut self) {
@@ -1097,6 +1150,14 @@ impl Reader {
                             ui.close();
                         }
                         if ui
+                            .button("Export panels as CBZ…")
+                            .on_hover_text("Save all detected/edited panels as a CBZ for e-readers")
+                            .clicked()
+                        {
+                            self.export_cbz(&ctx);
+                            ui.close();
+                        }
+                        if ui
                             .button("Import panel edits…")
                             .on_hover_text("Load custom panel crops from a JSON file")
                             .clicked()
@@ -1623,9 +1684,14 @@ impl Reader {
             self.pan += (at - view.center() - self.pan) * (1. - zoom / self.zoom);
             self.zoom = zoom;
         }
-        let spread_tex = (!self.guided && self.spread)
+        // Automatically keep landscape double-page images as single spreads.
+        let spread_tex = (!self.guided && self.spread && size.x <= size.y * 1.2)
             .then_some(self.ahead.texture.as_ref())
-            .flatten();
+            .flatten()
+            .filter(|next_tex| {
+                let ns = next_tex.size_vec2();
+                ns.x <= ns.y * 1.2
+            });
         let scroll_tex = (!self.guided && self.scroll_mode)
             .then_some(self.ahead.texture.as_ref())
             .flatten();
@@ -1769,6 +1835,15 @@ impl Reader {
 impl eframe::App for Reader {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.receive();
+        if let Some((_, rx)) = &self.export_status
+            && let Ok(result) = rx.try_recv()
+        {
+            self.export_status = None;
+            match result {
+                Ok(_) => self.notice = Some(("Export complete", ui.input(|i| i.time) + 3.0)),
+                Err(e) => self.error = Some(format!("Could not export panels. {e}")),
+            }
+        }
         self.keys(ui.ctx());
         self.poll_open(ui.ctx());
         if self.editor.is_some() {
@@ -1864,24 +1939,57 @@ impl eframe::App for Reader {
             let fill = Rect::from_min_size(bar.min, vec2(bar.width() * progress, bar.height()));
             painter.rect_filled(fill, 0, GOLD.gamma_multiply(0.75));
         }
-        if self.focus_mode
-            && let Some((message, until)) = self.notice
-        {
+        if let Some((progress, _)) = &self.export_status {
+            let done = progress.0.load(std::sync::atomic::Ordering::Relaxed);
+            let total = progress.1.load(std::sync::atomic::Ordering::Relaxed).max(1);
+            let frac = (done as f32 / total as f32).clamp(0., 1.);
+            let y_off = if self.focus_mode { 42. } else { 62. };
+            let bounds = Rect::from_center_size(
+                ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
+                vec2(260., 44.),
+            );
+            let painter = ui
+                .ctx()
+                .layer_painter(LayerId::new(Order::Foreground, Id::new("export-progress")));
+            painter.rect_filled(bounds, 8, INK);
+            painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
+            painter.text(
+                pos2(bounds.center().x, bounds.top() + 14.),
+                Align2::CENTER_CENTER,
+                format!("Exporting panels… {done} / {total}"),
+                FontId::proportional(13.),
+                GOLD,
+            );
+            let track = Rect::from_center_size(
+                pos2(bounds.center().x, bounds.bottom() - 11.),
+                vec2(bounds.width() - 28., 4.),
+            );
+            painter.rect_filled(track, 2, LINE);
+            painter.rect_filled(
+                Rect::from_min_size(track.min, vec2(track.width() * frac, 4.)),
+                2,
+                GOLD,
+            );
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
+        }
+        if let Some((message, until)) = self.notice {
             let remaining = until - ui.input(|i| i.time);
             if remaining > 0. {
+                let y_off = if self.focus_mode { 42. } else { 62. };
                 let bounds = Rect::from_center_size(
-                    ui.ctx().content_rect().center_bottom() - vec2(0., 42.),
-                    vec2(188., 36.),
+                    ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
+                    vec2(196., 36.),
                 );
                 let painter = ui
                     .ctx()
                     .layer_painter(LayerId::new(Order::Foreground, Id::new("notice")));
                 painter.rect_filled(bounds, 8, INK);
+                painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
                 painter.text(
                     bounds.center(),
                     Align2::CENTER_CENTER,
                     message,
-                    FontId::proportional(15.),
+                    FontId::proportional(14.),
                     GOLD,
                 );
                 ui.ctx()

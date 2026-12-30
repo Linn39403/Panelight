@@ -23,6 +23,7 @@ struct Job {
 
 struct Prepared {
     book: previews::OpenBook,
+    path: PathBuf,
     title: String,
     position: Position,
     progress: Progress,
@@ -45,7 +46,11 @@ impl Prepared {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Opening cancelled".into());
         }
-        let title = Book::title(path);
+        let info = book.comic_info();
+        let title = info
+            .as_ref()
+            .and_then(|c| c.title.clone())
+            .unwrap_or_else(|| Book::title(path));
         let recent = progress::recent_path(path);
         let volume = if matches!(book, Book::Images(_)) {
             volume::Volume::default()
@@ -55,10 +60,11 @@ impl Prepared {
         let progress = Progress::open(path);
         let bookmarks = progress.bookmarks();
         let layouts = progress.layouts();
+        let rtl_default = default_rtl || info.is_some_and(|c| c.manga_rtl);
         let mut position = progress.read().unwrap_or(Position {
             page: 0,
             panel: 0,
-            rtl: default_rtl,
+            rtl: rtl_default,
             guided: true,
         });
         position.page = position.page.min(book.len() - 1);
@@ -79,6 +85,7 @@ impl Prepared {
         }
         Ok(Self {
             book,
+            path: path.to_owned(),
             title,
             position,
             progress,
@@ -173,6 +180,7 @@ impl Reader {
         self.reveal_page = true;
         self.reveal_panel = true;
         self.title = ready.title;
+        self.current_path = Some(ready.path);
         self.bookmarks.clear();
         self.set_bookmarks(ready.bookmarks);
         self.before_jump = None;

@@ -144,6 +144,53 @@ impl<R: Read + Seek> Archive<R> {
             }
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn comic_info(&mut self) -> Option<ComicInfo> {
+        let Self::Zip(archive, _) = self else {
+            return None;
+        };
+        let name = archive
+            .file_names()
+            .find(|n| {
+                Path::new(n)
+                    .file_name()
+                    .is_some_and(|f| f.eq_ignore_ascii_case("ComicInfo.xml"))
+            })?
+            .to_owned();
+        let entry = archive.by_name(&name).ok()?;
+        let mut text = String::new();
+        entry.take(1024 * 1024).read_to_string(&mut text).ok()?;
+        parse_comic_info(&text)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ComicInfo {
+    pub title: Option<String>,
+    pub manga_rtl: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_comic_info(xml: &str) -> Option<ComicInfo> {
+    let tag = |name: &str| {
+        let open = format!("<{name}>");
+        let close = format!("</{name}>");
+        let start = xml.find(&open)? + open.len();
+        let end = xml[start..].find(&close)?;
+        let value = xml[start..start + end].trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    let series = tag("Series");
+    let number = tag("Number");
+    let title = match (series, number, tag("Title")) {
+        (Some(s), Some(n), _) => Some(format!("{s} #{n}")),
+        (Some(s), None, _) => Some(s),
+        (None, _, t) => t,
+    };
+    let manga_rtl = tag("Manga").is_some_and(|m| m.eq_ignore_ascii_case("YesAndRightToLeft"));
+    (title.is_some() || manga_rtl).then_some(ComicInfo { title, manga_rtl })
 }
 
 fn read_entry(entry: impl Read, size: u64) -> Result<Vec<u8>, String> {
@@ -214,5 +261,15 @@ mod tests {
         assert!(read_entry(std::io::empty(), MAX_ENTRY + 1).is_err());
         let zip = ZipWriter::new(Cursor::new(Vec::new())).finish().unwrap();
         assert!(Archive::open(Cursor::new(zip.into_inner()), "zip").is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn comic_info_extracts_title_and_manga_direction() {
+        let xml = "<ComicInfo><Series>Orbit</Series><Number>3</Number><Manga>YesAndRightToLeft</Manga></ComicInfo>";
+        let info = parse_comic_info(xml).unwrap();
+        assert_eq!(info.title.as_deref(), Some("Orbit #3"));
+        assert!(info.manga_rtl);
+        assert!(parse_comic_info("<ComicInfo></ComicInfo>").is_none());
     }
 }

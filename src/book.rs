@@ -13,8 +13,8 @@ use std::{
 };
 
 pub const EXTENSIONS: &[&str] = &[
-    "cbz", "cbr", "cb7", "cbt", "zip", "rar", "7z", "tar", "pdf", "jpg", "jpeg", "png", "webp",
-    "bmp", "gif",
+    "cbz", "cbr", "cb7", "cbt", "epub", "zip", "rar", "7z", "tar", "pdf", "jpg", "jpeg", "png",
+    "webp", "bmp", "gif",
 ];
 const PDF_LONG_EDGE: u32 = 3200;
 const MAX_PDF_BYTES: u64 = 256 * 1024 * 1024;
@@ -62,7 +62,7 @@ impl Book {
             return Err("File unavailable".into());
         } else {
             match extension(path).as_str() {
-                ext @ ("zip" | "cbz" | "rar" | "cbr" | "7z" | "cb7" | "tar" | "cbt") => {
+                ext @ ("zip" | "cbz" | "epub" | "rar" | "cbr" | "7z" | "cb7" | "tar" | "cbt") => {
                     Self::Archive(Mutex::new(Archive::open(
                         File::open(path).map_err(message)?,
                         ext,
@@ -94,6 +94,13 @@ impl Book {
             Self::Images(paths) => paths.len(),
             Self::Archive(archive) => archive.lock().unwrap().len(),
             Self::Pdf(pdf) => pdf.pages().len(),
+        }
+    }
+
+    pub fn comic_info(&self) -> Option<crate::archive::ComicInfo> {
+        match self {
+            Self::Archive(archive) => archive.lock().ok()?.comic_info(),
+            _ => None,
         }
     }
 
