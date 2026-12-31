@@ -1,6 +1,6 @@
 # Panelight development journal
 
-## Unreleased
+## 0.5.1
 
 - Fixed a macOS crash when interacting with the file picker. Open, Folder, and the import and export commands now use asynchronous dialogs attached to the reader window.
 - Fixed incomplete macOS signatures in Lite and AI. Packaging now signs the entire app and verifies it again after extracting the release archive. Tagged releases can also use Developer ID and Apple notarization.

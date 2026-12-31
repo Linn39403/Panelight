@@ -120,6 +120,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
@@ -133,5 +136,7 @@ jobs:
           set -- Panelight-*.tar.gz Panelight-*.zip
           test "$#" -eq 6
           sha256sum "$@" > SHA256SUMS
+          notes=$(git for-each-ref --format='%(contents:body)' "$GITHUB_REF")
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes "$@" SHA256SUMS
+            --verify-tag --title "Panelight $GITHUB_REF_NAME" \
+            --notes "$notes" --generate-notes "$@" SHA256SUMS

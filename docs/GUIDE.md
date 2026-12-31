@@ -1,4 +1,4 @@
-# Panelight 0.5.0 guide
+# Panelight 0.5.1 guide
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
