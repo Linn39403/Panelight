@@ -92,8 +92,10 @@ EOF
     # The linker signs only the executable. Seal the finished bundle last.
     plutil -lint "$app/Contents/Info.plist"
     if [[ -n ${MACOS_SIGNING_IDENTITY:-} || -n ${MACOS_NOTARY_PROFILE:-} ]]; then
-        : "${MACOS_SIGNING_IDENTITY:?Developer ID Application identity required}"
-        : "${MACOS_NOTARY_PROFILE:?Notary keychain profile required}"
+        if [[ -z ${MACOS_SIGNING_IDENTITY:-} || -z ${MACOS_NOTARY_PROFILE:-} ]]; then
+            echo "Set both MACOS_SIGNING_IDENTITY and MACOS_NOTARY_PROFILE for notarization." >&2
+            exit 1
+        fi
         sign=(--sign "$MACOS_SIGNING_IDENTITY" --options runtime --timestamp)
         notary=(--keychain-profile "$MACOS_NOTARY_PROFILE" --wait)
         if [[ -n ${MACOS_SIGNING_KEYCHAIN:-} ]]; then
