@@ -7,6 +7,7 @@ mod archive;
 mod book;
 mod bookmarks;
 mod detect;
+mod dialog;
 mod editor;
 mod export;
 mod filmstrip;
@@ -23,6 +24,7 @@ use previews::{Page, Resolution};
 use progress::{Position, Progress};
 
 use book::Book;
+use dialog::Action;
 use eframe::egui::{self, *};
 use std::{path::PathBuf, time::Duration};
 
@@ -109,6 +111,7 @@ type ExportStatus = (
 );
 
 struct Reader {
+    dialog: Option<dialog::Dialog>,
     opening: opening::Opening,
     home: Option<home::Home>,
     pending_recent: Option<PathBuf>,
@@ -159,6 +162,7 @@ struct Reader {
 impl Reader {
     fn new() -> Self {
         Self {
+            dialog: None,
             opening: opening::Opening::default(),
             home: None,
             pending_recent: None,
@@ -444,25 +448,6 @@ impl Reader {
         self.load(ctx, index, self.guided && !next && !by_page);
     }
 
-    fn pick(&mut self, ctx: &Context, folder: bool) {
-        let dialog = rfd::FileDialog::new();
-        let path = if folder {
-            dialog.pick_folder()
-        } else {
-            let extensions: Vec<_> = book::EXTENSIONS
-                .iter()
-                .flat_map(|ext| [ext.to_string(), ext.to_ascii_uppercase()])
-                .collect();
-            dialog
-                .add_filter("Comics and images", &extensions)
-                .add_filter("All files", &["*"])
-                .pick_file()
-        };
-        if let Some(path) = path {
-            self.open(ctx, path)
-        }
-    }
-
     fn space(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
         if once(ctx, Key::Space, Modifiers::NONE) {
@@ -491,36 +476,8 @@ impl Reader {
         self.wheel_delta = 0.;
     }
 
-    fn export_edits(&mut self) {
-        if self.layouts.is_empty() {
-            self.notice = None;
-            self.error = Some("No custom panel edits to export for this comic.".into());
-            return;
-        }
-        let default_name = format!("{}.panelight.json", self.title);
-        if let Some(path) = rfd::FileDialog::new()
-            .set_file_name(default_name)
-            .add_filter("Panelight edits", &["json"])
-            .save_file()
-            && let Err(e) = std::fs::write(path, progress::export_layouts_json(&self.layouts))
-        {
-            self.error = Some(format!("Could not export panel edits. {e}"));
-        }
-    }
-
-    fn export_cbz(&mut self, ctx: &Context) {
-        if self.export_status.is_some() {
-            return;
-        }
+    fn export_cbz(&mut self, ctx: &Context, out: PathBuf) {
         let Some(src) = self.current_path.clone() else {
-            return;
-        };
-        let default_name = format!("{} (panels).cbz", self.title);
-        let Some(out) = rfd::FileDialog::new()
-            .set_file_name(default_name)
-            .add_filter("Comic archive (CBZ)", &["cbz"])
-            .save_file()
-        else {
             return;
         };
         let layouts = self.layouts.clone();
@@ -547,27 +504,22 @@ impl Reader {
         });
     }
 
-    fn import_edits(&mut self) {
+    fn import_edits(&mut self, path: PathBuf) {
         let Some(progress) = &self.progress else {
             return;
         };
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Panelight edits", &["json"])
-            .pick_file()
-        {
-            match std::fs::read_to_string(path)
-                .and_then(|text| progress::import_layouts_json(&text))
-                .and_then(|layouts| {
-                    progress.replace_layouts(&layouts)?;
-                    Ok(layouts)
-                }) {
-                Ok(layouts) => {
-                    self.layouts = layouts;
-                    let page = std::mem::take(&mut self.current);
-                    self.display(page);
-                }
-                Err(e) => self.error = Some(format!("Could not import panel edits. {e}")),
+        match std::fs::read_to_string(path)
+            .and_then(|text| progress::import_layouts_json(&text))
+            .and_then(|layouts| {
+                progress.replace_layouts(&layouts)?;
+                Ok(layouts)
+            }) {
+            Ok(layouts) => {
+                self.layouts = layouts;
+                let page = std::mem::take(&mut self.current);
+                self.display(page);
             }
+            Err(e) => self.error = Some(format!("Could not import panel edits. {e}")),
         }
     }
 
@@ -664,7 +616,12 @@ impl Reader {
             return;
         }
         if pressed(Key::O) && ctx.input(|i| i.modifiers.command) {
-            self.pick(ctx, ctx.input(|i| i.modifiers.shift));
+            self.choose(if ctx.input(|i| i.modifiers.shift) {
+                Action::OpenFolder
+            } else {
+                Action::OpenFile
+            });
+            return;
         }
         if pressed(Key::F11) {
             let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or_default());
@@ -828,7 +785,8 @@ impl Reader {
     }
 
     fn wheel(&mut self, ui: &Ui) {
-        if Popup::is_any_open(ui.ctx())
+        if self.dialog.is_some()
+            || Popup::is_any_open(ui.ctx())
             || self.volume.visible
             || self.editor.is_some()
             || self.bookmarks_open
@@ -1027,7 +985,6 @@ fn segmented(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 
 impl Reader {
     fn header(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
         ui.horizontal_centered(|ui| {
             let cmd = if cfg!(target_os = "macos") {
                 "Cmd"
@@ -1099,14 +1056,14 @@ impl Reader {
                     .on_hover_text(format!("Open a comic or image · {cmd}+O"))
                     .clicked()
                 {
-                    self.pick(&ctx, false);
+                    self.choose(Action::OpenFile);
                 }
                 if ui
                     .button("Folder")
                     .on_hover_text(format!("Open an image folder · {cmd}+Shift+O"))
                     .clicked()
                 {
-                    self.pick(&ctx, true);
+                    self.choose(Action::OpenFolder);
                 }
             } else if !compact {
                 ui.add(
@@ -1144,7 +1101,7 @@ impl Reader {
                             .on_hover_text("Open a comic archive, PDF or image")
                             .clicked()
                         {
-                            self.pick(&ctx, false);
+                            self.choose(Action::OpenFile);
                             ui.close();
                         }
                         if ui
@@ -1152,7 +1109,7 @@ impl Reader {
                             .on_hover_text("Open a folder of comic images")
                             .clicked()
                         {
-                            self.pick(&ctx, true);
+                            self.choose(Action::OpenFolder);
                             ui.close();
                         }
                         ui.separator();
@@ -1179,7 +1136,7 @@ impl Reader {
                             .on_hover_text("Save custom panel crops to a JSON file")
                             .clicked()
                         {
-                            self.export_edits();
+                            self.choose(Action::ExportEdits);
                             ui.close();
                         }
                         if ui
@@ -1187,7 +1144,7 @@ impl Reader {
                             .on_hover_text("Save all detected/edited panels as a CBZ for e-readers")
                             .clicked()
                         {
-                            self.export_cbz(&ctx);
+                            self.choose(Action::ExportCbz);
                             ui.close();
                         }
                         if ui
@@ -1195,7 +1152,7 @@ impl Reader {
                             .on_hover_text("Load custom panel crops from a JSON file")
                             .clicked()
                         {
-                            self.import_edits();
+                            self.choose(Action::ImportEdits);
                             ui.close();
                         }
                         ui.separator();
@@ -1866,7 +1823,7 @@ impl Reader {
 }
 
 impl eframe::App for Reader {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
         if let Some((_, rx)) = &self.export_status
             && let Ok(result) = rx.try_recv()
@@ -1877,8 +1834,15 @@ impl eframe::App for Reader {
                 Err(e) => self.error = Some(format!("Could not export panels. {e}")),
             }
         }
-        self.keys(ui.ctx());
-        self.poll_open(ui.ctx());
+        if self.dialog.is_none() {
+            self.keys(ui.ctx());
+        }
+        // Keep imports and exports tied to the book that opened the sheet.
+        if self.dialog.is_none() {
+            self.poll_open(ui.ctx());
+        } else {
+            ui.disable();
+        }
         if self.editor.is_some() {
             self.edit_panels(ui);
             return;
@@ -1894,6 +1858,7 @@ impl eframe::App for Reader {
                 )
                 .show(ui, |ui| self.header(ui));
         }
+        self.poll_dialog(ui.ctx(), frame);
         if let Some(e) = self.error.clone() {
             Panel::top("error").show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
