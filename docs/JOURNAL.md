@@ -1,5 +1,9 @@
 # Panelight development journal
 
+## Unreleased
+
+- Fixed incomplete macOS signatures in Lite and AI. Packaging now signs the entire app and verifies it again after extracting the release archive. Tagged releases can also use Developer ID and Apple notarization.
+
 ## 0.5.0
 
 - Back, Sidebar, More actions and Bookmarks now use drawn icons so they remain visible when the font lacks those symbols.

@@ -50,9 +50,6 @@ elif [[ $platform == macOS-arm64 ]]; then
     mv "$out/assets" "$app/Contents/Resources/assets"
     cp "$release/panelight" "$app/Contents/MacOS/panelight"
     chmod +x "$app/Contents/MacOS/panelight"
-    for lib in "$out"/*.dylib; do
-        if [[ -f $lib ]]; then mv "$lib" "$app/Contents/MacOS/"; fi
-    done
     icon_entry=""
     if command -v rsvg-convert >/dev/null && command -v iconutil >/dev/null; then
         iconset="$stage/Panelight.iconset"
@@ -92,7 +89,50 @@ $icon_entry
 </dict>
 </plist>
 EOF
-    tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
+    # The linker signs only the executable. Seal the finished bundle last.
+    plutil -lint "$app/Contents/Info.plist"
+    if [[ -n ${MACOS_SIGNING_IDENTITY:-} || -n ${MACOS_NOTARY_PROFILE:-} ]]; then
+        : "${MACOS_SIGNING_IDENTITY:?Developer ID Application identity required}"
+        : "${MACOS_NOTARY_PROFILE:?Notary keychain profile required}"
+        sign=(--sign "$MACOS_SIGNING_IDENTITY" --options runtime --timestamp)
+        notary=(--keychain-profile "$MACOS_NOTARY_PROFILE" --wait)
+        if [[ -n ${MACOS_SIGNING_KEYCHAIN:-} ]]; then
+            sign+=(--keychain "$MACOS_SIGNING_KEYCHAIN")
+            notary+=(--keychain "$MACOS_SIGNING_KEYCHAIN")
+        fi
+    else
+        echo "Using ad hoc signing. Gatekeeper may require approval for downloads."
+        sign=(--sign - --timestamp=none)
+    fi
+    for lib in "$out"/*.dylib; do
+        [[ -f $lib ]] || continue
+        lipo "$lib" -verify_arch arm64
+        codesign --force "${sign[@]}" "$lib"
+        mv "$lib" "$app/Contents/MacOS/"
+    done
+    codesign --force "${sign[@]}" "$app"
+    codesign --verify --deep --strict --verbose=2 "$app"
+
+    if [[ -n ${MACOS_NOTARY_PROFILE:-} ]]; then
+        ditto -c -k --keepParent "$app" "$stage/submit.zip"
+        xcrun notarytool submit "$stage/submit.zip" "${notary[@]}"
+        xcrun stapler staple "$app"
+    fi
+
+    # Test what users extract. Only promote a verified archive into dist.
+    archive="$stage/$name.tar.gz"
+    tar -czf "$archive" -C "$stage" "$name"
+    mkdir "$stage/check"
+    tar -xzf "$archive" -C "$stage/check"
+    extracted="$stage/check/$name/Panelight $edition.app"
+    test -x "$extracted/Contents/MacOS/panelight"
+    test -s "$extracted/Contents/_CodeSignature/CodeResources"
+    codesign --verify --deep --strict --verbose=2 "$extracted"
+    if [[ -n ${MACOS_NOTARY_PROFILE:-} ]]; then
+        xcrun stapler validate "$extracted"
+        spctl --assess --type execute --verbose=2 "$extracted"
+    fi
+    mv "$archive" "dist/$name.tar.gz"
 else
     cp "$release/panelight" "$out/"
     tar -czf "dist/$name.tar.gz" -C "$stage" "$name"

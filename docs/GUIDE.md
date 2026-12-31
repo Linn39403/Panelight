@@ -15,7 +15,9 @@ Use the Lite controls below, or press **?** for browser shortcuts. On a phone, t
 
 ## Desktop app
 
-Extract the entire archive. On Linux, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Keep the assets directory beside the executable. On Apple Silicon, open the bundled Panelight Lite or Panelight AI app. Linux is the primary desktop. The Windows and macOS packages are experimental and unsigned. For a source checkout, see [Source builds](#source-builds).
+Extract the entire archive. On Linux, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Keep the assets directory beside the executable on both platforms. Linux is the primary desktop. The experimental Windows build is unsigned.
+
+On Apple Silicon, open **Panelight Lite.app** or **Panelight AI.app**. Both experimental Mac apps include their assets. An ad hoc signature protects bundle integrity but does not verify the publisher. macOS may block downloads without Apple notarization. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) or [build from source](#source-builds).
 
 [Guided reading](screenshots/reader.png) · [Panel editor](screenshots/editor.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
 
@@ -112,6 +114,33 @@ cargo test --release --features ai
 cargo test --release detection_timing -- --ignored --nocapture
 cargo test --release --features ai detection_timing -- --ignored --nocapture
 ```
+
+### macOS packaging
+
+On Apple Silicon, package each edition immediately after building it. Both builds write to the same executable path.
+
+```sh
+cargo build --locked --release
+./scripts/package.sh Lite
+./scripts/fetch-model.sh
+cargo build --locked --release --features ai
+./scripts/package.sh AI
+```
+
+The script signs the complete app and verifies it again after extraction before moving the archive into `dist/`. It uses ad hoc signing by default. For a notarized local build, install a Developer ID Application certificate with its private key and save a profile with `xcrun notarytool store-credentials`. Set `MACOS_SIGNING_IDENTITY` to the certificate’s full name and `MACOS_NOTARY_PROFILE` to the profile name before packaging. This submits the app to Apple and staples the ticket to it.
+
+To enable notarization for both editions on GitHub, configure the following under **Settings → Secrets and variables → Actions**.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Secret | `MACOS_CERTIFICATE_BASE64` | Base64-encoded, password-protected Developer ID Application .p12 including the private key |
+| Secret | `MACOS_CERTIFICATE_PASSWORD` | Password for the .p12 |
+| Secret | `APPLE_ID` | Apple Account email for notarization |
+| Secret | `APPLE_TEAM_ID` | Developer team ID |
+| Secret | `APPLE_APP_PASSWORD` | App-specific password for notarization |
+| Variable | `MACOS_SIGNING_IDENTITY` | Full Developer ID Application certificate name |
+
+Set the variable last. It enables the credentials step only for `v*` tag pushes on the hosted Mac runners. With it set, a missing credential or failed notarization stops the release. Branch and pull request builds keep using ad hoc signing.
 
 ### Browser demo
 
