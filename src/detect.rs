@@ -40,8 +40,118 @@ fn finish(gray: &GrayImage, size: (u32, u32), mut boxes: Vec<Rect>) -> Vec<Rect>
     }
     crossing_dialogue(gray, size, &mut boxes);
     recover_dialogue(gray, size, &mut boxes);
+    merge_floating_dialogue(gray, size, &mut boxes);
     order(&mut boxes, false);
     boxes
+}
+
+fn is_floating_dialogue(gray: &GrayImage, (w, h): (u32, u32), [l, t, r, b]: Rect) -> bool {
+    let (tw, th) = gray.dimensions();
+    let left = scale(l, w, tw).min(tw);
+    let right = scale(r, w, tw).min(tw);
+    let top = scale(t, h, th).min(th);
+    let bottom = scale(b, h, th).min(th);
+    let bw = right.saturating_sub(left);
+    let bh = bottom.saturating_sub(top);
+    if bw < 12 || bh < 8 {
+        return false;
+    }
+    let ink = |x, y| gray.get_pixel(x, y)[0] < 231;
+    let row_ink = |y| (left..right).filter(|&x| ink(x, y)).count() as u32;
+    let col_ink = |x| (top..bottom).filter(|&y| ink(x, y)).count() as u32;
+    // Framed blocks have solid horizontal borders or both vertical borders.
+    if row_ink(top) * 10 >= bw * 8 || row_ink(bottom - 1) * 10 >= bw * 8 {
+        return false;
+    }
+    if col_ink(left) * 4 >= bh * 3 && col_ink(right - 1) * 4 >= bh * 3 {
+        return false;
+    }
+    let mut total = 0u64;
+    let mut transitions = 0u32;
+    let mut prev_ink = None;
+    for y in top..bottom {
+        let count = row_ink(y);
+        total += u64::from(count);
+        let has_ink = count * 20 >= bw;
+        if let Some(prev) = prev_ink
+            && prev != has_ink
+        {
+            transitions += 1;
+        }
+        prev_ink = Some(has_ink);
+    }
+    let area = u64::from(bw) * u64::from(bh);
+    total * 100 >= area * 3 && total * 100 <= area * 42 && transitions >= 2
+}
+
+fn merge_floating_dialogue(gray: &GrayImage, size: (u32, u32), boxes: &mut Vec<Rect>) {
+    let (_, h) = size;
+    let max_gap = h / 35;
+    loop {
+        let mut merged = false;
+        'search: for i in 0..boxes.len() {
+            for j in 0..boxes.len() {
+                if i == j {
+                    continue;
+                }
+                let [l_i, t_i, r_i, b_i] = boxes[i];
+                let [l_j, t_j, r_j, b_j] = boxes[j];
+                if t_j < b_i || t_j - b_i > max_gap {
+                    continue;
+                }
+                let min_l = l_i.min(l_j);
+                let max_r = r_i.max(r_j);
+                let col_w = max_r - min_l;
+                let overlap = r_i.min(r_j).saturating_sub(l_i.max(l_j));
+                let narrow = (r_i - l_i).min(r_j - l_j);
+                let aligned = (l_i.abs_diff(l_j) <= col_w / 4 && r_i.abs_diff(r_j) <= col_w / 4)
+                    || (narrow > 0 && overlap * 10 >= narrow * 7);
+                if !aligned {
+                    continue;
+                }
+                // Never swallow another panel sitting between the stacked pair.
+                let between = boxes.iter().enumerate().any(|(k, &[x, y, u, v])| {
+                    k != i && k != j && x < max_r && min_l < u && y < t_j && v > b_i
+                });
+                if between {
+                    continue;
+                }
+                let combined_h = b_j - t_i;
+                let has_neighbor = boxes.iter().enumerate().any(|(k, &[nl, nt, nr, nb])| {
+                    k != i
+                        && k != j
+                        && (nr <= min_l || nl >= max_r)
+                        && nt.abs_diff(t_i).max(nb.abs_diff(b_j)) <= combined_h / 8
+                });
+                if !has_neighbor {
+                    continue;
+                }
+                if !is_floating_dialogue(gray, size, boxes[i])
+                    && !is_floating_dialogue(gray, size, boxes[j])
+                {
+                    continue;
+                }
+                boxes[i] = [min_l, t_i, max_r, b_j];
+                boxes.remove(j);
+                merged = true;
+                break 'search;
+            }
+        }
+        if !merged {
+            break;
+        }
+    }
+}
+
+#[cfg(feature = "ai")]
+fn rect_area([l, t, r, b]: Rect) -> u64 {
+    u64::from(r.saturating_sub(l)) * u64::from(b.saturating_sub(t))
+}
+
+#[cfg(feature = "ai")]
+fn overlap_area([l1, t1, r1, b1]: Rect, [l2, t2, r2, b2]: Rect) -> u64 {
+    u64::from(r1.min(r2).saturating_sub(l1.max(l2)))
+        * u64::from(b1.min(b2).saturating_sub(t1.max(t2)))
 }
 
 // Whitespace can isolate letters, logos and decorations. Require several
@@ -144,7 +254,8 @@ fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rec
     });
     // Snap model boxes that match a Lite panel to its pixel-exact boundaries
     // so RF-DETR never shaves off text lines or frame borders, leaving AI-only
-    // panels (where Lite didn't find a matching frame) untouched.
+    // panels (where Lite didn't find a matching frame) untouched. Also recover
+    // any Lite panel that the model missed completely (e.g. borderless dialogue).
     let lite = finish(gray, size, gutters(gray, size));
     if lite.len() > 1 {
         for panel in &mut panels {
@@ -158,6 +269,27 @@ fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rec
             }) {
                 *panel = bounds;
             }
+        }
+        let mut recovered = false;
+        for &candidate in &lite {
+            let area = rect_area(candidate);
+            if area == 0 {
+                continue;
+            }
+            let mut max_overlap = 0u64;
+            let mut total_overlap = 0u64;
+            for &existing in &panels {
+                let ov = overlap_area(candidate, existing);
+                max_overlap = max_overlap.max(ov);
+                total_overlap += ov;
+            }
+            if max_overlap * 100 < area * 15 && total_overlap * 100 < area * 20 {
+                panels.push(candidate);
+                recovered = true;
+            }
+        }
+        if recovered {
+            order(&mut panels, false);
         }
     }
     panels
@@ -771,6 +903,67 @@ mod tests {
                 assert!(panels.iter().any(|p| p[0] == 330 && p[3] - p[1] == 60));
             }
         }
+    }
+
+    fn seven_panel_tall_dialogue_page(framed_text: bool, dense_art: bool) -> RgbImage {
+        let solid = [
+            [20, 20, 340, 280],
+            [360, 20, 680, 280],
+            [20, 300, 340, 580],
+            [360, 300, 680, 580],
+            [20, 600, 220, 960],
+            [480, 600, 680, 960],
+            // Artwork below the tall borderless dialogue in the bottom-center panel.
+            [240, 800, 460, 960],
+        ];
+        RgbImage::from_fn(700, 1000, |x, y| {
+            let in_text = (240..460).contains(&x) && (600..787).contains(&y);
+            let ink = if in_text {
+                if dense_art {
+                    true
+                } else if framed_text {
+                    x == 240 || x == 459 || y == 600 || y == 786
+                } else {
+                    (y - 600) % 10 < 7 && (x + y) % 5 < 2
+                }
+            } else {
+                solid
+                    .iter()
+                    .any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y))
+            };
+            Rgb([if ink { 20 } else { 255 }; 3])
+        })
+    }
+
+    #[test]
+    fn tall_borderless_dialogue_merges_with_artwork_in_flanked_column() {
+        let page = seven_panel_tall_dialogue_page(false, false);
+        assert_eq!(gutters(&preview(&page), page.dimensions()).len(), 8);
+        let panels = detect(&page, false).unwrap();
+        assert_eq!(panels.len(), 7, "{panels:?}");
+        assert!(panels.contains(&[240, 600, 460, 960]), "{panels:?}");
+
+        // Framed or dense-art blocks in the same slot must remain separate.
+        for (framed, dense) in [(true, false), (false, true)] {
+            let separate = seven_panel_tall_dialogue_page(framed, dense);
+            assert_eq!(detect(&separate, false).unwrap().len(), 8);
+        }
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn finish_model_recovers_missed_borderless_dialogue_panel() {
+        let page = seven_panel_tall_dialogue_page(false, false);
+        let gray = preview(&page);
+        let size = page.dimensions();
+        let lite = detect_gray(&gray, size);
+        assert_eq!(lite.len(), 7);
+        let missing = [240, 600, 460, 960];
+        let six: Vec<_> = lite.iter().copied().filter(|&p| p != missing).collect();
+        assert_eq!(six.len(), 6, "lite={lite:?}");
+        let recovered = finish_model(&gray, size, six);
+        assert_eq!(recovered.len(), 7);
+        assert_eq!(recovered, lite);
     }
 
     #[test]

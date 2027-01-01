@@ -1,4 +1,4 @@
-# Panelight 0.5.1 guide
+# Panelight 0.5.2 guide
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
@@ -95,6 +95,10 @@ Select a panel on the page and drag its corners or edges to resize it. Choose a 
 **Save** applies your changes. **Cancel** or Escape discards the draft. To remove a correction, choose **Reset to automatic** and save. Manual order takes priority over automatic reading direction. Both editions share the corrections locally. The original comic stays untouched.
 
 Panelight saves edited rectangles in `layouts` under the same state folder as bookmarks, with a 64 KiB limit per comic. Custom rectangles scale proportionally across resolutions with matching aspect ratios. On the web, use **Export edits** and **Import edits** in **Settings** to move edits as desktop-compatible `.panelight.json` files.
+
+## Exporting panels
+
+On desktop, open **… → Export & import → Export panels…** to export cropped panels for e-readers or archiving. Choose **All**, **Current**, or **Custom** page ranges (such as `1-20, 42`), an output format (**CBZ**, **CBT**, or a **Folder** of images), and an image encoding (**JPEG 85%**, **JPEG 90%**, **JPEG 95%**, or lossless **PNG**). Use **Cancel** on the progress toast to stop an export in progress; incomplete archive files are removed automatically.
 
 ## Next volume
 

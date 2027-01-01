@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "panelight"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "eframe",
  "hayro",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "panelight-pdf"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "hayro",
  "wasm-bindgen",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "panelight-web"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "image",
  "natord",

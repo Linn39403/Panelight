@@ -113,8 +113,29 @@ type ExportProgress = std::sync::Arc<(
 )>;
 type ExportStatus = (
     ExportProgress,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
     std::sync::mpsc::Receiver<Result<usize, String>>,
 );
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageRangeMode {
+    All,
+    Current,
+    Custom,
+}
+
+struct ExportDialog {
+    page_mode: PageRangeMode,
+    custom_range: String,
+    format: export::ExportFormat,
+    encoding: export::ImageEncoding,
+}
+
+struct PendingExport {
+    pages: Vec<usize>,
+    format: export::ExportFormat,
+    encoding: export::ImageEncoding,
+}
 
 struct Reader {
     dialog: Option<dialog::Dialog>,
@@ -145,6 +166,8 @@ struct Reader {
     wheel_delta: f32,
     jump: Option<String>,
     current_path: Option<PathBuf>,
+    export_dialog: Option<ExportDialog>,
+    pending_export: Option<PendingExport>,
     export_status: Option<ExportStatus>,
     title: String,
     page: usize,
@@ -206,6 +229,8 @@ impl Reader {
             wheel_delta: 0.,
             jump: None,
             current_path: None,
+            export_dialog: None,
+            pending_export: None,
             export_status: None,
             title: String::new(),
             page: 0,
@@ -328,6 +353,7 @@ impl Reader {
         self.dialog.is_some()
             || self.volume.visible
             || self.editor.is_some()
+            || self.export_dialog.is_some()
             || self.bookmarks_open
             || self.help_open
     }
@@ -525,32 +551,207 @@ impl Reader {
         self.wheel_delta = 0.;
     }
 
-    fn export_cbz(&mut self, ctx: &Context, out: PathBuf) {
+    fn start_export(&mut self, ctx: &Context, out: PathBuf, config: PendingExport) {
         let Some(src) = self.current_path.clone() else {
             return;
         };
         let layouts = self.layouts.clone();
         let rtl = self.rtl;
         let ai = self.ai;
-        let total = self.book.as_ref().map_or(0, |b| b.len);
         let progress = std::sync::Arc::new((
             std::sync::atomic::AtomicUsize::new(0),
-            std::sync::atomic::AtomicUsize::new(total),
+            std::sync::atomic::AtomicUsize::new(config.pages.len()),
         ));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_progress = progress.clone();
+        let worker_cancel = cancel.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.export_status = Some((progress, rx));
+        self.export_status = Some((progress, cancel, rx));
         let repaint_ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = Book::open(&src).and_then(|book| {
-                worker_progress
-                    .1
-                    .store(book.len(), std::sync::atomic::Ordering::Relaxed);
-                export::panels_to_cbz(&book, &layouts, rtl, ai, &out, Some(&worker_progress.0))
+                export::export_panels(
+                    &book,
+                    &layouts,
+                    &config.pages,
+                    rtl,
+                    ai,
+                    config.format,
+                    config.encoding,
+                    &out,
+                    Some(&worker_progress.0),
+                    Some(&worker_cancel),
+                )
             });
             let _ = tx.send(result);
             repaint_ctx.request_repaint();
         });
+    }
+
+    fn export_panels_modal(&mut self, ctx: &Context) {
+        let Some(dlg) = &mut self.export_dialog else {
+            return;
+        };
+        let total = self.book.as_ref().map_or(0, |b| b.len);
+        let current = self.page;
+        let mut close = false;
+        let mut confirm = None;
+        let modal = Modal::new(Id::new("export-panels"))
+            .frame(
+                Frame::NONE
+                    .fill(BAR)
+                    .stroke((1., LINE))
+                    .inner_margin(20)
+                    .corner_radius(12),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(380.);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Export panels").size(20.).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").on_hover_text("Esc").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.separator();
+
+                section_label(ui, "PAGES");
+                segmented(ui, |ui| {
+                    for (mode, label) in [
+                        (PageRangeMode::All, format!("All (1–{total})")),
+                        (
+                            PageRangeMode::Current,
+                            format!("Current ({})", current.saturating_add(1)),
+                        ),
+                        (PageRangeMode::Custom, "Custom".into()),
+                    ] {
+                        let active = dlg.page_mode == mode;
+                        let button = Button::new(RichText::new(label).color(if active {
+                            INK
+                        } else {
+                            MUTED
+                        }))
+                        .fill(if active { GOLD } else { Color32::TRANSPARENT })
+                        .corner_radius(5);
+                        if ui.add(button).clicked() {
+                            dlg.page_mode = mode;
+                        }
+                    }
+                });
+                let selection = match dlg.page_mode {
+                    PageRangeMode::All if total > 0 => Ok((0..total).collect::<Vec<_>>()),
+                    PageRangeMode::All => Err("This comic has no pages.".into()),
+                    PageRangeMode::Current if current < total => Ok(vec![current]),
+                    PageRangeMode::Current => Err("Current page is out of range.".into()),
+                    PageRangeMode::Custom => {
+                        ui.add_space(4.);
+                        ui.add(
+                            TextEdit::singleline(&mut dlg.custom_range)
+                                .id(Id::new("export-page-range"))
+                                .hint_text("e.g. 1-20, 42")
+                                .desired_width(f32::INFINITY),
+                        );
+                        export::parse_page_range(&dlg.custom_range, total)
+                    }
+                };
+                if dlg.page_mode == PageRangeMode::Custom {
+                    match &selection {
+                        Ok(pages) => {
+                            let noun = if pages.len() == 1 { "page" } else { "pages" };
+                            ui.label(
+                                RichText::new(format!("{} {noun} selected", pages.len()))
+                                    .size(12.)
+                                    .color(MUTED),
+                            );
+                        }
+                        Err(msg) => {
+                            ui.label(RichText::new(msg).size(12.).color(GOLD));
+                        }
+                    }
+                }
+
+                ui.add_space(6.);
+                section_label(ui, "FORMAT");
+                segmented(ui, |ui| {
+                    for (format, label) in [
+                        (export::ExportFormat::Cbz, "CBZ"),
+                        (export::ExportFormat::Cbt, "CBT"),
+                        (export::ExportFormat::Folder, "Folder"),
+                    ] {
+                        let active = dlg.format == format;
+                        let button = Button::new(RichText::new(label).color(if active {
+                            INK
+                        } else {
+                            MUTED
+                        }))
+                        .fill(if active { GOLD } else { Color32::TRANSPARENT })
+                        .corner_radius(5);
+                        if ui.add(button).clicked() {
+                            dlg.format = format;
+                        }
+                    }
+                });
+
+                ui.add_space(6.);
+                section_label(ui, "IMAGE");
+                segmented(ui, |ui| {
+                    for (encoding, label) in [
+                        (export::ImageEncoding::Jpeg(85), "JPEG 85%"),
+                        (export::ImageEncoding::Jpeg(90), "JPEG 90%"),
+                        (export::ImageEncoding::Jpeg(95), "JPEG 95%"),
+                        (export::ImageEncoding::Png, "PNG"),
+                    ] {
+                        let active = dlg.encoding == encoding;
+                        let button = Button::new(RichText::new(label).color(if active {
+                            INK
+                        } else {
+                            MUTED
+                        }))
+                        .fill(if active { GOLD } else { Color32::TRANSPARENT })
+                        .corner_radius(5);
+                        if ui.add(button).clicked() {
+                            dlg.encoding = encoding;
+                        }
+                    }
+                });
+
+                ui.add_space(8.);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let valid = selection.is_ok();
+                        let proceed =
+                            Button::new(RichText::new("Choose destination…").color(if valid {
+                                INK
+                            } else {
+                                MUTED
+                            }))
+                            .fill(if valid { GOLD } else { LINE })
+                            .corner_radius(6);
+                        if ui.add_enabled(valid, proceed).clicked()
+                            && let Ok(pages) = selection
+                        {
+                            confirm = Some(PendingExport {
+                                pages,
+                                format: dlg.format,
+                                encoding: dlg.encoding,
+                            });
+                        }
+                    });
+                });
+            });
+        if let Some(config) = confirm {
+            let format = config.format;
+            self.export_dialog = None;
+            self.pending_export = Some(config);
+            self.choose(Action::ExportPanels(format));
+        } else if close || modal.should_close() {
+            self.export_dialog = None;
+        }
     }
 
     fn import_edits(&mut self, path: PathBuf) {
@@ -944,13 +1145,21 @@ impl Reader {
                                             self.choose(Action::ExportEdits);
                                             ui.close();
                                         }
-                                        if menu_row(
-                                            ui,
-                                            "Export panels as CBZ…",
-                                            "",
-                                            "Save all detected/edited panels as a CBZ for e-readers",
-                                        ) {
-                                            self.choose(Action::ExportCbz);
+                                        if self.export_status.is_none()
+                                            && self.current_path.is_some()
+                                            && menu_row(
+                                                ui,
+                                                "Export panels…",
+                                                "",
+                                                "Export detected/edited panels as CBZ, CBT or folder",
+                                            )
+                                        {
+                                            self.export_dialog = Some(ExportDialog {
+                                                page_mode: PageRangeMode::All,
+                                                custom_range: String::new(),
+                                                format: export::ExportFormat::Cbz,
+                                                encoding: export::ImageEncoding::Jpeg(90),
+                                            });
                                             ui.close();
                                         }
                                         if menu_row(
@@ -1449,37 +1658,49 @@ impl Reader {
     }
 
     fn draw_overlays(&mut self, ui: &Ui) {
-        if let Some((progress, _)) = &self.export_status {
+        if let Some((progress, cancel, _)) = &self.export_status {
             let done = progress.0.load(std::sync::atomic::Ordering::Relaxed);
             let total = progress.1.load(std::sync::atomic::Ordering::Relaxed).max(1);
             let frac = (done as f32 / total as f32).clamp(0., 1.);
             let y_off = if self.focus_mode { 42. } else { 62. };
-            let bounds = Rect::from_center_size(
-                ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
-                vec2(260., 44.),
-            );
-            let painter = ui
-                .ctx()
-                .layer_painter(LayerId::new(Order::Foreground, Id::new("export-progress")));
-            painter.rect_filled(bounds, 8, INK);
-            painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
-            painter.text(
-                pos2(bounds.center().x, bounds.top() + 14.),
-                Align2::CENTER_CENTER,
-                format!("Exporting panels… {done} / {total}"),
-                FontId::proportional(13.),
-                GOLD,
-            );
-            let track = Rect::from_center_size(
-                pos2(bounds.center().x, bounds.bottom() - 11.),
-                vec2(bounds.width() - 28., 4.),
-            );
-            painter.rect_filled(track, 2, LINE);
-            painter.rect_filled(
-                Rect::from_min_size(track.min, vec2(track.width() * frac, 4.)),
-                2,
-                GOLD,
-            );
+            let cancel_flag = cancel.clone();
+            Area::new(Id::new("export-progress"))
+                .order(Order::Foreground)
+                .movable(false)
+                .anchor(Align2::CENTER_BOTTOM, vec2(0., -y_off))
+                .show(ui.ctx(), |ui| {
+                    Frame::NONE
+                        .fill(INK)
+                        .stroke((1., LINE))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .corner_radius(8)
+                        .show(ui, |ui| {
+                            ui.set_width(280.);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Exporting panels… {done} / {total}"))
+                                        .size(13.)
+                                        .color(GOLD),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("Cancel").clicked() {
+                                        cancel_flag
+                                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                });
+                            });
+                            let (track, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 4.),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(track, 2, LINE);
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(track.min, vec2(track.width() * frac, 4.)),
+                                2,
+                                GOLD,
+                            );
+                        });
+                });
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         if let Some((message, until)) = self.notice {
@@ -1514,12 +1735,15 @@ impl Reader {
 impl eframe::App for Reader {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
-        if let Some((_, rx)) = &self.export_status
+        if let Some((_, _, rx)) = &self.export_status
             && let Ok(result) = rx.try_recv()
         {
             self.export_status = None;
             match result {
                 Ok(_) => self.notice = Some(("Export complete", ui.input(|i| i.time) + 3.0)),
+                Err(e) if e == "Export cancelled" => {
+                    self.notice = Some(("Export cancelled", ui.input(|i| i.time) + 3.0))
+                }
                 Err(e) => self.error = Some(format!("Could not export panels. {e}")),
             }
         }
@@ -1626,6 +1850,9 @@ impl eframe::App for Reader {
         }
         if self.help_open {
             self.shortcut_sheet(ui.ctx());
+        }
+        if self.export_dialog.is_some() {
+            self.export_panels_modal(ui.ctx());
         }
         if self.volume.visible {
             self.volume_prompt(ui.ctx());
