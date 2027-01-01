@@ -10,7 +10,7 @@ pub(super) enum Action {
     OpenFile,
     OpenFolder,
     ExportEdits,
-    ExportCbz,
+    ExportPanels(export::ExportFormat),
     ImportEdits,
 }
 
@@ -56,13 +56,21 @@ impl Action {
                         .save_file()
                         .await
                 }
-                Self::ExportCbz => {
+                Self::ExportPanels(export::ExportFormat::Cbz) => {
                     dialog
                         .set_file_name(format!("{title} (panels).cbz"))
                         .add_filter("Comic archive (CBZ)", &["cbz"])
                         .save_file()
                         .await
                 }
+                Self::ExportPanels(export::ExportFormat::Cbt) => {
+                    dialog
+                        .set_file_name(format!("{title} (panels).cbt"))
+                        .add_filter("Comic archive (CBT)", &["cbt"])
+                        .save_file()
+                        .await
+                }
+                Self::ExportPanels(export::ExportFormat::Folder) => dialog.pick_folder().await,
                 Self::ImportEdits => {
                     dialog
                         .add_filter("Panelight edits", &["json"])
@@ -86,7 +94,9 @@ impl Reader {
                 self.error = Some("No custom panel edits to export for this comic.".into());
                 return;
             }
-            Action::ExportCbz if self.export_status.is_some() || self.current_path.is_none() => {
+            Action::ExportPanels(_)
+                if self.export_status.is_some() || self.current_path.is_none() =>
+            {
                 return;
             }
             Action::ImportEdits if self.progress.is_none() => return,
@@ -116,7 +126,12 @@ impl Reader {
         };
         self.dialog = None;
         ctx.request_repaint();
-        let Some(path) = path else { return };
+        let Some(path) = path else {
+            if matches!(action, Action::ExportPanels(_)) {
+                self.pending_export = None;
+            }
+            return;
+        };
         match action {
             Action::OpenFile | Action::OpenFolder => self.open(ctx, path),
             Action::ExportEdits => {
@@ -124,7 +139,12 @@ impl Reader {
                     self.error = Some(format!("Could not export panel edits. {e}"));
                 }
             }
-            Action::ExportCbz => self.export_cbz(ctx, path),
+            Action::ExportPanels(format) => {
+                if let Some(mut config) = self.pending_export.take() {
+                    config.format = format;
+                    self.start_export(ctx, path, config);
+                }
+            }
             Action::ImportEdits => self.import_edits(path),
         }
     }
@@ -152,7 +172,7 @@ mod tests {
                 }
             })));
         reader.poll_dialog(&ctx, &frame);
-        reader.choose(Action::ExportCbz);
+        reader.choose(Action::ExportPanels(export::ExportFormat::Cbz));
         assert_eq!(reader.dialog.as_ref().unwrap().action, Action::OpenFile);
         reader.poll_dialog(&ctx, &frame);
         assert!(reader.dialog.is_none());

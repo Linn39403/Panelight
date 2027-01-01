@@ -81,6 +81,12 @@ impl Reader {
         if self.volume.visible || self.editor.is_some() {
             return;
         }
+        if self.export_dialog.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.export_dialog = None;
+            }
+            return;
+        }
         // Digits, arrows and Escape belong to the inline editors while they are open.
         if self.zoom_edit.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
