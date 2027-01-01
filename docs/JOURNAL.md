@@ -1,5 +1,11 @@
 # Panelight development journal
 
+## Unreleased
+
+- Recover closely spaced dialogue clipped at the top or bottom of a panel when the neighboring frame shows where the row ends.
+- Keep sparse pages together when detection isolates lettering or ornaments. Preserve small framed panels on light and dark backgrounds.
+- Respond to fractional mouse wheel notches and shorter precise scrolls over the comic on macOS.
+
 ## 0.5.1
 
 - Fixed a macOS crash when interacting with the file picker. Open, Folder, and the import and export commands now use asynchronous dialogs attached to the reader window.

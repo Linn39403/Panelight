@@ -332,6 +332,42 @@ fn prepared_page_is_promoted_without_another_request() {
     assert!(reader.ahead.texture.is_none());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_handles_fractional_lines_and_short_precise_scrolls() {
+    let ctx = Context::default();
+    let mut reader = Reader::new();
+    reader.current.panels = vec![[0, 0, 40, 40], [40, 0, 80, 40], [80, 0, 120, 40]];
+    ctx.run_ui(RawInput::default(), |_| {})
+        .drop_without_applying_deltas();
+    use MouseWheelUnit::{Line, Point};
+    for (time, unit, amount, modifiers, expected) in [
+        (1.00, Line, -0.1, Modifiers::NONE, 1),
+        (1.02, Line, 0.1, Modifiers::NONE, 0),
+        (2.00, Point, -6., Modifiers::NONE, 0),
+        (2.02, Point, -6., Modifiers::NONE, 1),
+        (2.04, Point, -12., Modifiers::NONE, 1),
+        (2.06, Point, -48., Modifiers::NONE, 2),
+        (3.00, Point, 60., Modifiers::CTRL, 2),
+        (3.01, Point, 12., Modifiers::NONE, 1),
+    ] {
+        let mut input = RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        input.events.push(Event::PointerMoved(pos2(100., 100.)));
+        input.events.push(Event::MouseWheel {
+            unit,
+            delta: vec2(0., amount),
+            phase: TouchPhase::Move,
+            modifiers,
+        });
+        ctx.run_ui(input, |ui| reader.wheel(ui))
+            .drop_without_applying_deltas();
+        assert_eq!(reader.panel, expected);
+    }
+}
+
 #[test]
 fn wheel_moves_one_panel_and_respects_zoom_and_direction() {
     let ctx = Context::default();

@@ -134,6 +134,8 @@ struct Reader {
     pages_tab: bool,
     reveal_page: bool,
     reveal_panel: bool,
+    #[cfg(target_os = "macos")]
+    last_wheel_step: f64,
     wheel_delta: f32,
     jump: Option<String>,
     current_path: Option<PathBuf>,
@@ -185,6 +187,8 @@ impl Reader {
             pages_tab: false,
             reveal_page: false,
             reveal_panel: true,
+            #[cfg(target_os = "macos")]
+            last_wheel_step: f64::NEG_INFINITY,
             wheel_delta: 0.,
             jump: None,
             current_path: None,
@@ -823,6 +827,10 @@ impl Reader {
                     };
                 let steps = match unit {
                     MouseWheelUnit::Point => movement / 60.,
+                    // AppKit can report a fraction of a line for a physical notch.
+                    MouseWheelUnit::Line if cfg!(target_os = "macos") && movement != 0. => {
+                        movement.signum()
+                    }
                     MouseWheelUnit::Line | MouseWheelUnit::Page => movement,
                 };
                 if lens {
@@ -837,9 +845,27 @@ impl Reader {
             self.wheel_delta = 0.;
         }
         self.wheel_delta += delta;
-        if self.wheel_delta.abs() >= 1. {
+        // Respond to a short precise scroll on macOS, then require the usual
+        // distance for repeats. Never advance on a repaint without wheel input.
+        #[cfg(target_os = "macos")]
+        let threshold = if ui.input(|i| i.time) - self.last_wheel_step > 0.25 {
+            0.2
+        } else {
+            1.
+        };
+        #[cfg(not(target_os = "macos"))]
+        let threshold = 1.;
+        if delta != 0. && self.wheel_delta.abs() >= threshold {
             let right = self.wheel_delta < 0.;
-            self.wheel_delta = self.wheel_delta.fract();
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.wheel_delta = self.wheel_delta.fract();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                self.last_wheel_step = ui.input(|i| i.time);
+                self.wheel_delta = 0.;
+            }
             if self.filmstrip.is_some() {
                 self.browse(right != self.rtl);
             } else {

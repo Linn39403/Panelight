@@ -35,16 +35,144 @@ pub fn detect_gray(gray: &GrayImage, size: (u32, u32)) -> Vec<Rect> {
 }
 
 fn finish(gray: &GrayImage, size: (u32, u32), mut boxes: Vec<Rect>) -> Vec<Rect> {
-    if boxes.len() < 2 {
+    if boxes.len() < 2 || fragmented_layout(gray, size, &boxes) {
         return vec![[0, 0, size.0, size.1]];
     }
     crossing_dialogue(gray, size, &mut boxes);
+    recover_dialogue(gray, size, &mut boxes);
     order(&mut boxes, false);
     boxes
 }
 
+// Whitespace can isolate letters, logos and decorations. Require several
+// independent clues before discarding a layout. Work on the bounded preview
+// for both model and gutter proposals, without changing source coordinates.
+fn fragmented_layout(gray: &GrayImage, (w, h): (u32, u32), boxes: &[Rect]) -> bool {
+    let page = u64::from(w) * u64::from(h);
+    let mut small = 0;
+    let mut covered = 0;
+    for &[l, t, r, b] in boxes {
+        let area = u64::from(r - l) * u64::from(b - t);
+        covered += area;
+        if covered > page / 2 {
+            return false;
+        }
+        if area <= page / 25 {
+            small += 1;
+        }
+    }
+    if small * 2 <= boxes.len() {
+        return false;
+    }
+
+    // Use the same paper thresholds as the two gutter passes.
+    let pixels = gray.as_raw();
+    let dark = pixels.iter().filter(|&&v| v <= 24).count() > pixels.len() / 2;
+    let ink = |v: u8| if dark { v > 24 } else { v < 231 };
+    let total = pixels.iter().filter(|&&v| ink(v)).count();
+    if total == 0 || total > pixels.len() / 5 {
+        return false;
+    }
+
+    let mut inside = 0;
+    let mut frames = 0;
+    let mut top = gray.height();
+    let mut bottom = 0;
+    let marked = |x, y| ink(gray.get_pixel(x, y)[0]);
+    for &[l, t, r, b] in boxes {
+        let left = scale(l, w, gray.width());
+        let right = scale(r, w, gray.width());
+        let first = scale(t, h, gray.height());
+        let end = scale(b, h, gray.height());
+        if left >= right || first >= end {
+            return false;
+        }
+        // Repeated frames support a real strip. One solid logo can look framed.
+        let horizontal = |y| (left..right).filter(|&x| marked(x, y)).count() as u32;
+        let vertical = |x| (first..end).filter(|&y| marked(x, y)).count() as u32;
+        if horizontal(first).min(horizontal(end - 1)) * 5 >= (right - left) * 4
+            && vertical(left).min(vertical(right - 1)) * 5 >= (end - first) * 4
+        {
+            frames += 1;
+            if frames >= 2 {
+                return false;
+            }
+        }
+        top = top.min(first);
+        bottom = bottom.max(end);
+        inside += (first..end).map(horizontal).sum::<u32>() as usize;
+    }
+
+    // Either substantial content would be lost, or the only content is a
+    // single narrow band of small, unframed marks.
+    inside * 5 <= total * 4
+        || (boxes.len() >= 3 && small == boxes.len() && bottom - top <= gray.height() / 4)
+}
+
 fn scale(v: u32, from: u32, to: u32) -> u32 {
     (v * to + from / 2) / from
+}
+
+// A balloon can replace the frame edge and leave several lines outside a
+// detected box. Use a neighboring panel in the same row as a limit, and
+// extend only through closely spaced print on light paper.
+fn recover_dialogue(gray: &GrayImage, (w, h): (u32, u32), boxes: &mut [Rect]) {
+    let height = gray.height();
+    let gap = (height / 200).max(2);
+    let row = |v| scale(v, h, height);
+    for i in 0..boxes.len() {
+        let [l, t, r, b] = boxes[i];
+        let left = scale(l, w, gray.width());
+        let right = scale(r, w, gray.width());
+        if right - left < 12 {
+            continue;
+        }
+        for edge in [1, 3] {
+            let below = edge == 3;
+            let start = row(boxes[i][edge]);
+            let Some(limit) = boxes
+                .iter()
+                .filter(|&&[x, y, u, v]| {
+                    (u <= l || x >= r) && y.abs_diff(t) + v.abs_diff(b) <= h / 10
+                })
+                .map(|p| p[edge])
+                .filter(|&v| if below { v > b } else { v < t })
+                .max_by_key(|&v| row(v).abs_diff(start))
+            else {
+                continue;
+            };
+            let distance = row(limit).abs_diff(start);
+            if distance <= gap || distance > height / 12 {
+                continue;
+            }
+            // Never grow into another panel stacked in the same column.
+            let (from, to) = if below { (b, limit) } else { (limit, t) };
+            let overlaps = |&[x, y, u, v]: &Rect| x < r && l < u && y < to && v > from;
+            if boxes.iter().any(overlaps) {
+                continue;
+            }
+            let mut last = 0;
+            for offset in 1..=distance {
+                let y = if below {
+                    start + offset - 1
+                } else {
+                    start - offset
+                };
+                let ink = (left..right)
+                    .filter(|&x| gray.get_pixel(x, y)[0] < 200)
+                    .count() as u32;
+                if ink * 4 > (right - left) * 3 || offset - last > gap {
+                    break;
+                }
+                if ink * 20 >= right - left {
+                    last = offset;
+                }
+            }
+            if last > gap && distance - last <= gap {
+                boxes[i][edge] = limit;
+            }
+        }
+    }
 }
 
 // A balloon can hide a horizontal gutter between neighboring columns.
@@ -370,6 +498,103 @@ fn cut(image: &GrayImage, dark: bool, mut rect: Rect, boxes: &mut Vec<Rect>) {
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn title_letters_and_emblem_stay_with_the_page() {
+        let mut gray = GrayImage::from_pixel(600, 800, image::Luma([250]));
+        let mut block = |l, t, r, b| {
+            for y in t..b {
+                for x in l..r {
+                    gray.put_pixel(x, y, image::Luma([70]));
+                }
+            }
+        };
+        // Short lines of print, an emblem and a row of large glyphs.
+        block(60, 80, 540, 96);
+        block(260, 150, 340, 225);
+        for x in (60..540).step_by(80) {
+            block(x, 250, x + 12, 340);
+            block(x, 250, x + 60, 262);
+            block(x, 328, x + 60, 340);
+        }
+        block(100, 710, 500, 730);
+        let size = (1200, 1600);
+        assert!(gutters(&gray, size).len() > 1);
+        assert_eq!(detect_gray(&gray, size), [[0, 0, 1200, 1600]]);
+
+        // A single illustration below the lettering on the cover.
+        for y in 410..630 {
+            for x in 60..540 {
+                if (x + y) % 8 == 0 {
+                    gray.put_pixel(x, y, image::Luma([70]));
+                }
+            }
+        }
+        assert!(gutters(&gray, size).len() > 1);
+        assert_eq!(detect_gray(&gray, size), [[0, 0, 1200, 1600]]);
+    }
+
+    #[test]
+    fn small_panels_accounting_for_the_art_stay_separate() {
+        let gray = GrayImage::from_fn(600, 800, |x, y| {
+            let inside = (300..400).contains(&y) && (50..150).contains(&(x % 300));
+            image::Luma([if inside { 50 } else { 255 }])
+        });
+        let expected = [[50, 300, 150, 400], [350, 300, 450, 400]];
+        assert_eq!(detect_gray(&gray, gray.dimensions()), expected);
+    }
+
+    #[test]
+    fn isolated_marks_and_framed_strips_on_light_and_dark_paper() {
+        for bg in [0, 255] {
+            for framed in [false, true] {
+                let page = GrayImage::from_fn(600, 800, |x, y| {
+                    let x = x % 200;
+                    let mark = (50..150).contains(&x)
+                        && (300..400).contains(&y)
+                        && (x < 60 || !(310..390).contains(&y) || (framed && x >= 140));
+                    image::Luma([if mark { 255 - bg } else { bg }])
+                });
+                let size = page.dimensions();
+                let boxes = gutters(&page, size);
+                assert_eq!(boxes.len(), 3);
+                if framed {
+                    assert_eq!(detect_gray(&page, size), boxes);
+                } else {
+                    assert_eq!(detect_gray(&page, size), [[0, 0, 600, 800]]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clipped_dialogue_follows_the_row_without_absorbing_other_panels() {
+        let page = GrayImage::from_fn(660, 1000, |x, y| {
+            let print = (30..150).contains(&x) && (880..940).contains(&y);
+            let ink = print && y % 10 < 7 && x % 8 < 4;
+            image::Luma([if ink { 20 } else { 255 }])
+        });
+        let mut panels = vec![[20, 40, 640, 260]];
+        for top in [280, 720] {
+            for left in [20, 180, 340, 500] {
+                panels.push([left, top, left + 140, top + 220]);
+            }
+            if top == 280 {
+                panels.push([20, 500, 640, 700]);
+            }
+        }
+        let mut clipped = panels.clone();
+        clipped[6][3] = 890;
+        assert_eq!(finish(&page, page.dimensions(), clipped.clone()), panels);
+
+        // A blank margin or a separate inset must stop the extension.
+        let blank = GrayImage::from_pixel(660, 1000, image::Luma([255]));
+        assert_eq!(finish(&blank, blank.dimensions(), clipped.clone()), clipped);
+        clipped.push([20, 900, 160, 940]);
+        let original = clipped.clone();
+        recover_dialogue(&page, page.dimensions(), &mut clipped);
+        assert_eq!(clipped, original);
+    }
 
     #[test]
     fn order_stacks() {
