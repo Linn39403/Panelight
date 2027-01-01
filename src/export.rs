@@ -328,8 +328,8 @@ mod tests {
 
     #[test]
     fn reject_source_and_aliases_before_export() {
-        let dir = tempfile::tempdir().unwrap();
         for name in ["source.cbz", "source.cbt"] {
+            let dir = tempfile::tempdir().unwrap();
             let src = dir.path().join(name);
             fs::write(&src, b"original").unwrap();
             let alias = src.with_extension("link");
@@ -397,6 +397,10 @@ mod tests {
                 )
             };
             assert!(export(None).is_err());
+            unchanged();
+            let stale = same_file::Handle::from_path(&src).unwrap();
+            let err = export(Some(stale)).unwrap_err();
+            assert!(err.contains("Destination changed"));
             unchanged();
             let count = export(approve()).unwrap();
             let saved = Book::open(&out).unwrap();
