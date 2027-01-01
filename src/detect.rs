@@ -20,6 +20,8 @@ pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
         let model = crate::asset("model/panels.onnx");
         if model.is_file() {
             let boxes = infer(image, &model).map_err(|e| format!("Panel detection failed: {e}"))?;
+            #[cfg(test)]
+            crate::validation::record_inference(boxes.is_empty());
             match boxes.len() {
                 0 => (),
                 1 => return Ok(boxes), // Confident full page, no gutters to check.
