@@ -32,9 +32,9 @@ pub fn panels_to_cbz(
         let (image, _) = reader.page_limited(page_idx, 4096)?;
         let (w, h) = image.dimensions();
         let mut panels = if let Some(saved) = layouts.get(&page_idx)
-            && saved.size == [w as usize, h as usize]
+            && let Some(scaled) = saved.scaled_to([w as usize, h as usize])
         {
-            saved.panels.clone()
+            scaled
         } else {
             let mut found = detect::detect(&image, ai)?;
             detect::order(&mut found, rtl);

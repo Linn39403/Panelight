@@ -29,14 +29,18 @@ impl Default for Settings {
                 let mut parts = text.split_whitespace();
                 let d: f32 = parts.next()?.parse().ok()?;
                 let w: f32 = parts.next()?.parse().ok()?;
-                Some((d.clamp(0., 0.65), w.clamp(0., 0.35)))
+                (d.is_finite() && w.is_finite()).then(|| (d.clamp(0., 0.65), w.clamp(0., 0.35)))
             })
             .unwrap_or((0., 0.));
         Self {
             background,
             dim,
             warmth,
-            saved: (background, (dim * 100.) as u8, (warmth * 100.) as u8),
+            saved: (
+                background,
+                (dim * 100.).round() as u8,
+                (warmth * 100.).round() as u8,
+            ),
         }
     }
 }
@@ -133,10 +137,13 @@ impl Settings {
             self.saved = current;
             if let Some(dir) = config_dir() {
                 fs::create_dir_all(&dir)?;
-                fs::write(dir.join("background"), self.saved.0.to_hex())?;
-                fs::write(
-                    dir.join("tint"),
-                    format!("{:.2} {:.2}", self.dim, self.warmth),
+                crate::progress::replace(
+                    &dir.join("background"),
+                    self.saved.0.to_hex().as_bytes(),
+                )?;
+                crate::progress::replace(
+                    &dir.join("tint"),
+                    format!("{:.2} {:.2}", self.dim, self.warmth).as_bytes(),
                 )?;
             }
         }

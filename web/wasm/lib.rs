@@ -2,6 +2,7 @@
 // Shared Rust tests use desktop assets. web/check.mjs tests the generated Wasm.
 #![cfg(not(test))]
 
+#[allow(dead_code)]
 #[path = "../../src/archive.rs"]
 mod archive;
 // Native workspace checks also compile the desktop RGB entry point.

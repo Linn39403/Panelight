@@ -5,15 +5,19 @@ const phone = matchMedia("(max-width: 820px) and (orientation: portrait)");
 let page, panels, automatic, normalOrder, reverseOrder, buttons;
 let book, pending, imageUrl, number = 1, total = 1, beforeJump;
 let index = 0, full = phone.matches, rtl = false, showingPages = false;
-let zoom = 1, fitWidth = false, sidebarOpen = true, x = 0, y = 0, drag, peek = false, timer, lastWheel = -Infinity;
+let zoom = 1, fitWidth = false, sidebarOpen = true, x = 0, y = 0, maxPanX = 0, maxPanY = 0, drag, peek = false, timer, lastWheel = -Infinity;
 let dim = 0, warmth = 0;
 let lens = false, diameter = 320, power = 2, pointer;
 const pressed = (id, on) => el(id).setAttribute("aria-pressed", on);
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const canPan = () => maxPanX > 0.5 || maxPanY > 0.5;
 
 if (/Mac|iPhone|iPad/.test(navigator.platform)) {
-  for (const hint of document.querySelectorAll(".hint u, #helpDialog dt")) {
+  for (const hint of document.querySelectorAll("#helpDialog dt")) {
     hint.textContent = hint.textContent.replaceAll("Ctrl+", "Cmd+");
+  }
+  for (const node of document.querySelectorAll("[title*='Ctrl+']")) {
+    node.title = node.title.replaceAll("Ctrl+", "Cmd+");
   }
 }
 
@@ -44,10 +48,11 @@ function draw() {
   const box = full || peek ? page : panels[index];
   const k = crop(art, box, w, h, peek ? 1 : zoom, !peek && fitWidth);
   const edgePad = zoom > 1 ? [w * 0.2, h * 0.2] : [0, 0];
-  const bound = (n, limit, extra) => Math.sign(n) * Math.min(Math.abs(n), Math.max(0, limit/2) + extra);
   if (!peek) {
-    x = bound(x, (box[2]-box[0])*k-w, Math.min(edgePad[0], (box[2]-box[0])*k/2));
-    y = bound(y, (box[3]-box[1])*k-h, Math.min(edgePad[1], (box[3]-box[1])*k/2));
+    maxPanX = Math.max(0, ((box[2]-box[0])*k-w)/2) + Math.min(edgePad[0], (box[2]-box[0])*k/2);
+    maxPanY = Math.max(0, ((box[3]-box[1])*k-h)/2) + Math.min(edgePad[1], (box[3]-box[1])*k/2);
+    x = clamp(x, -maxPanX, maxPanX);
+    y = clamp(y, -maxPanY, maxPanY);
   }
   art.style.transform = "translate(-50%,-50%) translate("+(peek ? 0 : x)+"px,"+(peek ? 0 : y)+"px)";
   const outline = el("outline");
@@ -56,7 +61,7 @@ function draw() {
     const [l,t,r,b] = panels[index];
     Object.assign(outline.style, {left:l*k+"px", top:t*k+"px", width:(r-l)*k+"px", height:(b-t)*k+"px"});
   }
-  stage.style.cursor = lens ? "none" : zoom > 1 ? "grab" : full ? "pointer" : "default";
+  stage.style.cursor = lens ? "none" : canPan() ? "grab" : full ? "pointer" : "default";
   drawLens();
 }
 
@@ -106,6 +111,7 @@ function render() {
   el("jump").textContent = number + " / " + total;
   const scrub = el("scrubber");
   scrub.hidden = total <= 1;
+  scrub.dir = rtl ? "rtl" : "ltr";
   scrub.max = total;
   scrub.value = number;
   const fp = el("focusProgress").firstElementChild;
@@ -139,7 +145,8 @@ function select(i, showPage = false) {
   if (i < 0 || i >= panels.length || peek) return;
   index = i;
   full = showPage;
-  x = y = 0;
+  x = 0;
+  y = fitWidth ? 1e9 : 0;
   render();
   if (!full && !showingPages) buttons[index].scrollIntoView({block:"nearest",inline:"nearest"});
 }
@@ -187,7 +194,7 @@ function restoreView(state) {
   index = state.last ? panels.length-1 : clamp(state.index ?? 0,0,panels.length-1);
   zoom = state.zoom ?? zoom;
   x = state.x ?? 0;
-  y = state.y ?? 0;
+  y = state.y ?? (fitWidth ? 1e9 : 0);
   el("thumbs").replaceChildren();
   buttons = panels.map(thumbnail);
   render();
@@ -266,7 +273,7 @@ function openComic(input, next = []) {
   previews.close();
   const id = library.key(input), state = initial(id);
   const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
-  const worker = new Worker("worker.js?v=8",{type:"module"});
+  const worker = new Worker("worker.js?v=9",{type:"module"});
   read({worker,id,name,next},state.number || 1,state,input);
 }
 function openFiles(list, folder = false) {
@@ -409,7 +416,7 @@ function settings() {
     const button = control.cloneNode(true);
     button.removeAttribute("id");
     button.hidden = false;
-    if (id === "bookmark") button.replaceChildren("Toggle\u00a0",button.querySelector("u"),"ookmark");
+    if (id === "bookmark") button.textContent = "Toggle bookmark";
     if (id === "direction") button.textContent = rtl ? "Read left to right" : "Read right to left";
     button.onclick = () => { el("settingsDialog").close(); control.click(); };
     tools.append(button);
@@ -486,7 +493,7 @@ stage.onpointermove = e => {
   }
   pointer = e;
   if (lens) drawLens();
-  if (!drag || !e.isPrimary || zoom <= 1 || peek || lens) return;
+  if (!drag || !e.isPrimary || !canPan() || peek || lens) return;
   x = drag.x + e.clientX - drag.left;
   y = drag.y + e.clientY - drag.top;
   draw();
@@ -500,7 +507,7 @@ stage.onpointerup = e => {
   drag = null;
   if (lens) return;
   if (!el("previewBar").hidden) {previews.close();return;}
-  if (zoom <= 1 && Math.abs(dx) > Math.max(45, Math.abs(dy))) step((dx < 0) !== rtl ? 1 : -1);
+  if (!canPan() && Math.abs(dx) > Math.max(45, Math.abs(dy))) step((dx < 0) !== rtl ? 1 : -1);
   else if (Math.hypot(dx,dy) < 6) {
     if (full) {
       enteredPanelAt = e.timeStamp;
@@ -519,8 +526,15 @@ stage.oncontextmenu = e => {
   if (!el("exit").hidden) {e.preventDefault();focusMode();}
 };
 document.addEventListener("click", e => {
-  if (e.detail) e.target.closest("button")?.blur();
+  if (e.detail) e.target.closest("button, #scrubber")?.blur();
 });
+function panX(dx) {
+  const prev = x;
+  x = clamp(x + dx, -maxPanX, maxPanX);
+  if (x === prev) return false;
+  draw();
+  return true;
+}
 window.onkeydown = e => {
   if (e.altKey || e.target === scale) return;
   const key = e.key.toLowerCase();
@@ -548,9 +562,10 @@ window.onkeydown = e => {
   const action = {
     pagedown:actions.pageNext,pageup:actions.pagePrev,
     tab:toggleSidebar,
-    arrowup:()=>{ if (zoom > 1 || fitWidth) { y += 120; draw(); } },
-    arrowdown:()=>{ if (zoom > 1 || fitWidth) { y -= 120; draw(); } },
-    arrowright:rtl?actions.prev:actions.next,arrowleft:rtl?actions.next:actions.prev,
+    arrowup:()=>{ if (maxPanY > 0.5) { y += 120; draw(); } },
+    arrowdown:()=>{ if (maxPanY > 0.5) { y -= 120; draw(); } },
+    arrowright:()=>{ if (maxPanX <= 0.5 || !panX(-120)) (rtl ? actions.prev : actions.next)(); },
+    arrowleft:()=>{ if (maxPanX <= 0.5 || !panX(120)) (rtl ? actions.next : actions.prev)(); },
     g:()=>select(index,!full),f:focusMode,p:()=>sidebar(!showingPages),
     b:actions.bookmark,e:actions.edit,n:nextVolume,backspace:back,
     escape:()=>{if(lens)toggleLens();else if(!el("exit").hidden)focusMode();else select(index,true);},

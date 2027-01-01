@@ -156,6 +156,7 @@ struct Reader {
     zoom: f32,
     fit_width: bool,
     align_top: bool,
+    scroll_offset: f32,
     zoom_edit: Option<String>,
     lens: lens::Lens,
     pan: Vec2,
@@ -209,6 +210,7 @@ impl Reader {
             zoom: 1.,
             fit_width: false,
             align_top: false,
+            scroll_offset: 0.,
             zoom_edit: None,
             lens: lens::Lens::default(),
             pan: Vec2::ZERO,
@@ -307,6 +309,29 @@ impl Reader {
         ctx.request_repaint();
     }
 
+    fn modal_open(&self) -> bool {
+        self.dialog.is_some()
+            || self.volume.visible
+            || self.editor.is_some()
+            || self.bookmarks_open
+            || self.help_open
+    }
+
+    fn showing_spread(&self) -> bool {
+        if self.guided || !self.spread {
+            return false;
+        }
+        let Some(cur) = &self.current.texture else {
+            return false;
+        };
+        let Some(next) = &self.ahead.texture else {
+            return false;
+        };
+        let cs = cur.size_vec2();
+        let ns = next.size_vec2();
+        cs.x <= cs.y * 1.2 && ns.x <= ns.y * 1.2
+    }
+
     fn display(&mut self, mut page: Page) {
         if !page.panels.is_empty() {
             if let Some(original) = page.automatic.take() {
@@ -315,9 +340,9 @@ impl Reader {
             detect::order(&mut page.panels, self.rtl);
             if let Some(saved) = self.layouts.get(&self.page)
                 && let Some(texture) = &page.texture
-                && saved.size == texture.size()
+                && let Some(scaled) = saved.scaled_to(texture.size())
             {
-                page.automatic = Some(std::mem::replace(&mut page.panels, saved.panels.clone()));
+                page.automatic = Some(std::mem::replace(&mut page.panels, scaled));
             }
             self.panel = self.panel.min(page.panels.len() - 1);
         }
@@ -385,6 +410,7 @@ impl Reader {
         self.pan = Vec2::ZERO;
         self.last_max_pan = Vec2::ZERO;
         self.align_top = self.fit_width;
+        self.scroll_offset = 0.;
     }
 
     fn fit(&mut self) {
@@ -432,7 +458,12 @@ impl Reader {
                 return;
             }
         }
-        let step_size = if !self.guided && self.spread { 2 } else { 1 };
+        let showing_spread = self.showing_spread();
+        let step_size = if !self.guided && self.spread && (!next || showing_spread) {
+            2
+        } else {
+            1
+        };
         let index = if next {
             self.page.saturating_add(step_size)
         } else {
@@ -442,8 +473,7 @@ impl Reader {
             return;
         }
         if next
-            && !self.guided
-            && self.spread
+            && showing_spread
             && self
                 .book
                 .as_ref()
@@ -514,12 +544,10 @@ impl Reader {
         let Some(progress) = &self.progress else {
             return;
         };
-        match std::fs::read_to_string(path)
-            .and_then(|text| progress::import_layouts_json(&text))
-            .and_then(|layouts| {
-                progress.replace_layouts(&layouts)?;
-                Ok(layouts)
-            }) {
+        match progress::read_layouts_json_file(&path).and_then(|layouts| {
+            progress.replace_layouts(&layouts)?;
+            Ok(layouts)
+        }) {
             Ok(layouts) => {
                 self.layouts = layouts;
                 let page = std::mem::take(&mut self.current);
@@ -530,6 +558,11 @@ impl Reader {
     }
 
     fn shortcut_sheet(&mut self, ctx: &Context) {
+        let cmd = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
         let modal = Modal::new(Id::new("shortcuts"))
             .frame(Frame::NONE.fill(BAR).inner_margin(20).corner_radius(12))
             .show(ctx, |ui| {
@@ -547,6 +580,9 @@ impl Reader {
                     .num_columns(2)
                     .spacing([18., 6.])
                     .show(ui, |ui| {
+                        let jump_key = format!("T / {cmd}+G");
+                        let bookmark_key = format!("B / {cmd}+B");
+                        let open_key = format!("{cmd}+O / {cmd}+H");
                         for (key, desc) in [
                             ("Left / Right / Wheel", "Step panels or pan when zoomed"),
                             ("Up / Down", "Pan vertically when zoomed"),
@@ -556,13 +592,13 @@ impl Reader {
                             ("S / V", "Spread / Vertical scroll (Full page)"),
                             ("Tab / P", "Toggle sidebar / Switch Panels & Pages"),
                             ("F / F11", "Focus mode / Fullscreen"),
-                            ("T / Ctrl+G", "Preview strip / Jump to page"),
+                            (jump_key.as_str(), "Preview strip / Jump to page"),
                             ("Backspace", "Return after jump"),
-                            ("B / Ctrl+B", "Toggle / show bookmarks"),
+                            (bookmark_key.as_str(), "Toggle / show bookmarks"),
                             ("E / N", "Edit panels / Next volume"),
                             ("+ − / 0 1 2", "Zoom / Fit / Fit width"),
                             ("Z / [ ] / /", "Lens / resize / reset"),
-                            ("Ctrl+O / H", "Open file / Home"),
+                            (open_key.as_str(), "Open file / Home"),
                             ("?", "Show this shortcut list"),
                         ] {
                             ui.label(RichText::new(key).color(GOLD).strong());
@@ -580,10 +616,16 @@ impl Reader {
         if self.volume.visible || self.editor.is_some() {
             return;
         }
-        // Digits, arrows and Escape belong to the editor while it is open.
+        // Digits, arrows and Escape belong to the inline editors while they are open.
         if self.zoom_edit.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.zoom_edit = None;
+            }
+            return;
+        }
+        if self.jump.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.jump = None;
             }
             return;
         }
@@ -641,11 +683,6 @@ impl Reader {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::G)) {
             self.begin_jump(ctx);
-        }
-        if self.jump.is_some() {
-            if pressed(Key::Escape) {
-                self.jump = None;
-            }
             return;
         }
         if once(ctx, Key::F, Modifiers::NONE) {
@@ -791,11 +828,8 @@ impl Reader {
     }
 
     fn wheel(&mut self, ui: &Ui) {
-        if self.dialog.is_some()
+        if self.modal_open()
             || Popup::is_any_open(ui.ctx())
-            || self.volume.visible
-            || self.editor.is_some()
-            || self.bookmarks_open
             || self.peek_at.is_some()
             || self.jump.is_some()
             || self.zoom_edit.is_some()
@@ -805,6 +839,9 @@ impl Reader {
         }
         // Raw wheel events count each notch once. Smoothed deltas span several frames.
         let lens = self.lens.enabled && self.filmstrip.is_none();
+        let continuous_scroll =
+            !self.guided && self.scroll_mode && !lens && self.filmstrip.is_none();
+        let mut scroll_px = 0.;
         let delta = ui.input(|i| {
             let mut scroll = 0.;
             for event in &i.events {
@@ -827,6 +864,14 @@ impl Reader {
                     } else {
                         delta.y
                     };
+                if continuous_scroll {
+                    scroll_px += match unit {
+                        MouseWheelUnit::Point => movement,
+                        MouseWheelUnit::Line => movement * 48.,
+                        MouseWheelUnit::Page => movement * 240.,
+                    };
+                    continue;
+                }
                 let steps = match unit {
                     MouseWheelUnit::Point => movement / 60.,
                     // AppKit can report a fraction of a line for a physical notch.
@@ -843,6 +888,18 @@ impl Reader {
             }
             scroll
         });
+        if continuous_scroll {
+            if scroll_px != 0. {
+                if scroll_px > 0. && self.pan.y >= self.last_max_pan.y - 0.5 && self.page > 0 {
+                    self.load(ui.ctx(), self.page - 1, false);
+                } else {
+                    self.pan.y =
+                        (self.pan.y + scroll_px).clamp(-self.last_max_pan.y, self.last_max_pan.y);
+                    ui.ctx().request_repaint();
+                }
+            }
+            return;
+        }
         if delta * self.wheel_delta < 0. {
             self.wheel_delta = 0.;
         }
@@ -1569,14 +1626,19 @@ impl Reader {
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(format!("Jump to page (1–{count})"));
                 let track = Rect::from_center_size(track_area.center(), vec2(scrub_w, 4.));
-                let t = (p - 1) as f32 / (count - 1) as f32;
+                let direction = |v: f32| if self.rtl { 1. - v } else { v };
+                let t = direction((p - 1) as f32 / (count - 1) as f32);
                 let painter = ui.painter();
                 painter.rect_filled(track, 2, LINE);
-                painter.rect_filled(
-                    Rect::from_min_size(track.min, vec2(track.width() * t, 4.)),
-                    2,
-                    GOLD,
-                );
+                let fill = if self.rtl {
+                    Rect::from_min_max(
+                        pos2(track.left() + track.width() * t, track.top()),
+                        track.max,
+                    )
+                } else {
+                    Rect::from_min_size(track.min, vec2(track.width() * t, 4.))
+                };
+                painter.rect_filled(fill, 2, GOLD);
                 painter.circle_filled(
                     pos2(track.left() + track.width() * t, track.center().y),
                     if scrub.hovered() || scrub.dragged() {
@@ -1589,10 +1651,13 @@ impl Reader {
                 if (scrub.clicked() || scrub.dragged())
                     && let Some(pos) = scrub.interact_pointer_pos()
                 {
-                    let ratio = remap_clamp(pos.x, track.x_range(), 0.0..=1.0);
+                    let ratio = direction(remap_clamp(pos.x, track.x_range(), 0.0..=1.0));
                     let target = (ratio * (count - 1) as f32).round() as usize;
                     if target != self.page {
-                        self.jump_to(&ctx, target);
+                        if scrub.clicked() || scrub.drag_started() {
+                            self.save_view();
+                        }
+                        self.load(&ctx, target, false);
                     }
                 }
             }
@@ -1628,7 +1693,7 @@ impl Reader {
 
     fn canvas(&mut self, ui: &mut Ui) {
         if self.focus_mode
-            && !self.bookmarks_open
+            && !self.modal_open()
             && ui.rect_contains_pointer(ui.max_rect())
             && ui.input(|i| i.pointer.secondary_clicked())
         {
@@ -1715,6 +1780,7 @@ impl Reader {
             .then_some(self.ahead.texture.as_ref())
             .flatten();
         let spread_gap = 4.;
+        let scroll_gap = 2.;
         let content_size = if let Some(next_tex) = spread_tex {
             let ns = next_tex.size_vec2();
             vec2(size.x + ns.x * (size.y / ns.y), size.y)
@@ -1731,25 +1797,36 @@ impl Reader {
             (inner / content_size).min_elem()
         };
         let scale = base_scale * self.zoom;
-        let overflow = (content_size * scale - inner).max(Vec2::ZERO) * 0.5;
+        let extra_gap = if spread_tex.is_some() {
+            vec2(spread_gap, 0.)
+        } else if scroll_tex.is_some() {
+            vec2(0., scroll_gap)
+        } else {
+            Vec2::ZERO
+        };
+        let rendered_size = content_size * scale + extra_gap;
+        let overflow = (rendered_size - inner).max(Vec2::ZERO) * 0.5;
         // Let zoomed views pull text near page or panel boundaries inward from the window edge.
         let edge_pad = if self.zoom > 1. {
-            (inner * 0.2).min(content_size * scale * 0.5)
+            (inner * 0.2).min(rendered_size * 0.5)
         } else {
             Vec2::ZERO
         };
         let max_pan = overflow + edge_pad;
         self.last_max_pan = max_pan;
-        if std::mem::take(&mut self.align_top) && self.fit_width {
-            self.pan.y = max_pan.y;
+        let aligned_now = std::mem::take(&mut self.align_top) && self.fit_width;
+        if aligned_now {
+            let offset = std::mem::take(&mut self.scroll_offset);
+            self.pan.y = max_pan.y - offset;
         }
         self.pan = self.pan.clamp(-max_pan, max_pan);
-        let dest = egui::Rect::from_center_size(view.center() + self.pan, content_size * scale);
+        let dest = egui::Rect::from_center_size(view.center() + self.pan, rendered_size);
         let lens_at = response.hover_pos().filter(|p| {
             spread_tex.is_none()
+                && scroll_tex.is_none()
                 && self.lens.enabled
                 && dest.contains(*p)
-                && !self.bookmarks_open
+                && !self.modal_open()
                 && self.filmstrip.is_none()
                 && self.jump.is_none()
                 && !Popup::is_any_open(ui.ctx())
@@ -1757,6 +1834,7 @@ impl Reader {
         // Keep panel coordinates and UVs on the base page when finer pixels arrive.
         let pixels = scale * ui.ctx().pixels_per_point();
         let needs_detail = spread_tex.is_none()
+            && scroll_tex.is_none()
             && (((focus != page || self.zoom > 1.) && pixels > 1.)
                 || (lens_at.is_some() && pixels * self.lens.zoom > 1.));
         if !needs_detail {
@@ -1775,23 +1853,26 @@ impl Reader {
             (focus.min.to_vec2() / size).to_pos2(),
             (focus.max.to_vec2() / size).to_pos2(),
         );
+        let mut current_rect = dest;
+        let mut scroll_advance = None;
         if let Some(next_tex) = spread_tex {
             let full_uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
             let cur_w = size.x * scale;
-            let next_w = dest.width() - cur_w;
+            let next_w = dest.width() - cur_w - spread_gap;
             let (left_rect, right_rect) = (
                 Rect::from_min_size(
-                    dest.min - vec2(spread_gap * 0.5, 0.),
+                    dest.min,
                     vec2(if self.rtl { next_w } else { cur_w }, dest.height()),
                 ),
                 Rect::from_min_size(
                     pos2(
-                        dest.min.x + if self.rtl { next_w } else { cur_w } + spread_gap * 0.5,
+                        dest.min.x + if self.rtl { next_w } else { cur_w } + spread_gap,
                         dest.min.y,
                     ),
                     vec2(if self.rtl { cur_w } else { next_w }, dest.height()),
                 ),
             );
+            current_rect = if self.rtl { right_rect } else { left_rect };
             let (left_id, right_id) = if self.rtl {
                 (next_tex.id(), id)
             } else {
@@ -1806,12 +1887,18 @@ impl Reader {
             let cur_h = size.y * scale;
             let top_rect = Rect::from_min_size(dest.min, vec2(dest.width(), cur_h));
             let bot_rect = Rect::from_min_size(
-                pos2(dest.min.x, dest.min.y + cur_h + 2.),
-                vec2(dest.width(), dest.height() - cur_h),
+                pos2(dest.min.x, dest.min.y + cur_h + scroll_gap),
+                vec2(dest.width(), (dest.height() - cur_h - scroll_gap).max(0.)),
             );
+            current_rect = top_rect;
             ui.painter().image(id, top_rect, full_uv, Color32::WHITE);
             ui.painter()
                 .image(next_tex.id(), bot_rect, full_uv, Color32::WHITE);
+            // Seamlessly hand off to the next page once the current page scrolls past the top.
+            let top_edge = view.top() + 12.;
+            if !aligned_now && max_pan.y > 0. && bot_rect.top() <= top_edge {
+                scroll_advance = Some((top_edge - bot_rect.top()).max(0.));
+            }
         } else {
             ui.painter().image(id, dest, uv, Color32::WHITE);
             if let Some(at) = lens_at {
@@ -1832,12 +1919,19 @@ impl Reader {
                 Color32::from_rgba_unmultiplied(255, 168, 64, alpha),
             );
         }
+        if let Some(overshoot) = scroll_advance {
+            self.load(ui.ctx(), self.page + 1, false);
+            self.scroll_offset = overshoot;
+            return;
+        }
         if response.double_clicked() {
             if self.guided {
                 self.guided = false;
                 self.recenter();
-            } else if let Some(point) = response.interact_pointer_pos() {
-                let at = focus.min + (point - dest.min) / scale;
+            } else if let Some(point) = response.interact_pointer_pos()
+                && current_rect.contains(point)
+            {
+                let at = focus.min + (point - current_rect.min) / scale;
                 if let Some(i) = self
                     .current
                     .panels
@@ -1846,6 +1940,68 @@ impl Reader {
                 {
                     self.select(i)
                 }
+            }
+        }
+    }
+
+    fn draw_overlays(&mut self, ui: &Ui) {
+        if let Some((progress, _)) = &self.export_status {
+            let done = progress.0.load(std::sync::atomic::Ordering::Relaxed);
+            let total = progress.1.load(std::sync::atomic::Ordering::Relaxed).max(1);
+            let frac = (done as f32 / total as f32).clamp(0., 1.);
+            let y_off = if self.focus_mode { 42. } else { 62. };
+            let bounds = Rect::from_center_size(
+                ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
+                vec2(260., 44.),
+            );
+            let painter = ui
+                .ctx()
+                .layer_painter(LayerId::new(Order::Foreground, Id::new("export-progress")));
+            painter.rect_filled(bounds, 8, INK);
+            painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
+            painter.text(
+                pos2(bounds.center().x, bounds.top() + 14.),
+                Align2::CENTER_CENTER,
+                format!("Exporting panels… {done} / {total}"),
+                FontId::proportional(13.),
+                GOLD,
+            );
+            let track = Rect::from_center_size(
+                pos2(bounds.center().x, bounds.bottom() - 11.),
+                vec2(bounds.width() - 28., 4.),
+            );
+            painter.rect_filled(track, 2, LINE);
+            painter.rect_filled(
+                Rect::from_min_size(track.min, vec2(track.width() * frac, 4.)),
+                2,
+                GOLD,
+            );
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
+        }
+        if let Some((message, until)) = self.notice {
+            let remaining = until - ui.input(|i| i.time);
+            if remaining > 0. {
+                let y_off = if self.focus_mode { 42. } else { 62. };
+                let bounds = Rect::from_center_size(
+                    ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
+                    vec2(196., 36.),
+                );
+                let painter = ui
+                    .ctx()
+                    .layer_painter(LayerId::new(Order::Foreground, Id::new("notice")));
+                painter.rect_filled(bounds, 8, INK);
+                painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
+                painter.text(
+                    bounds.center(),
+                    Align2::CENTER_CENTER,
+                    message,
+                    FontId::proportional(14.),
+                    GOLD,
+                );
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(remaining));
+            } else {
+                self.notice = None;
             }
         }
     }
@@ -1907,6 +2063,10 @@ impl eframe::App for Reader {
             } else {
                 self.show_home(ui);
             }
+            if self.help_open {
+                self.shortcut_sheet(ui.ctx());
+            }
+            self.draw_overlays(ui);
             return;
         }
         if !self.focus_mode {
@@ -1922,6 +2082,8 @@ impl eframe::App for Reader {
         }
         if self.filmstrip.is_some() {
             self.show_filmstrip(ui);
+        } else if let Some(book) = &mut self.book {
+            book.clear_visible(1);
         }
         if !self.focus_mode && self.sidebar_open {
             Panel::left("panels")
@@ -1933,6 +2095,11 @@ impl eframe::App for Reader {
                         .inner_margin(12),
                 )
                 .show(ui, |ui| self.strip(ui));
+        }
+        if (self.focus_mode || !self.sidebar_open || !self.pages_tab)
+            && let Some(book) = &mut self.book
+        {
+            book.clear_visible(0);
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(self.settings.background))
@@ -1966,65 +2133,7 @@ impl eframe::App for Reader {
             let fill = Rect::from_min_size(bar.min, vec2(bar.width() * progress, bar.height()));
             painter.rect_filled(fill, 0, GOLD.gamma_multiply(0.75));
         }
-        if let Some((progress, _)) = &self.export_status {
-            let done = progress.0.load(std::sync::atomic::Ordering::Relaxed);
-            let total = progress.1.load(std::sync::atomic::Ordering::Relaxed).max(1);
-            let frac = (done as f32 / total as f32).clamp(0., 1.);
-            let y_off = if self.focus_mode { 42. } else { 62. };
-            let bounds = Rect::from_center_size(
-                ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
-                vec2(260., 44.),
-            );
-            let painter = ui
-                .ctx()
-                .layer_painter(LayerId::new(Order::Foreground, Id::new("export-progress")));
-            painter.rect_filled(bounds, 8, INK);
-            painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
-            painter.text(
-                pos2(bounds.center().x, bounds.top() + 14.),
-                Align2::CENTER_CENTER,
-                format!("Exporting panels… {done} / {total}"),
-                FontId::proportional(13.),
-                GOLD,
-            );
-            let track = Rect::from_center_size(
-                pos2(bounds.center().x, bounds.bottom() - 11.),
-                vec2(bounds.width() - 28., 4.),
-            );
-            painter.rect_filled(track, 2, LINE);
-            painter.rect_filled(
-                Rect::from_min_size(track.min, vec2(track.width() * frac, 4.)),
-                2,
-                GOLD,
-            );
-            ui.ctx().request_repaint_after(Duration::from_millis(120));
-        }
-        if let Some((message, until)) = self.notice {
-            let remaining = until - ui.input(|i| i.time);
-            if remaining > 0. {
-                let y_off = if self.focus_mode { 42. } else { 62. };
-                let bounds = Rect::from_center_size(
-                    ui.ctx().content_rect().center_bottom() - vec2(0., y_off),
-                    vec2(196., 36.),
-                );
-                let painter = ui
-                    .ctx()
-                    .layer_painter(LayerId::new(Order::Foreground, Id::new("notice")));
-                painter.rect_filled(bounds, 8, INK);
-                painter.rect_stroke(bounds, 8, (1., LINE), StrokeKind::Inside);
-                painter.text(
-                    bounds.center(),
-                    Align2::CENTER_CENTER,
-                    message,
-                    FontId::proportional(14.),
-                    GOLD,
-                );
-                ui.ctx()
-                    .request_repaint_after(Duration::from_secs_f64(remaining));
-            } else {
-                self.notice = None;
-            }
-        }
+        self.draw_overlays(ui);
         self.remember();
     }
 }

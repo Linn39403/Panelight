@@ -80,7 +80,7 @@ fn writer() -> fs::OpenOptions {
     options
 }
 
-fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let counter = NEXT.fetch_add(1, Ordering::Relaxed);
     let nonce = RandomState::new().hash_one(std::process::id());
@@ -102,6 +102,41 @@ const LIST_BYTES: usize = 64 * 1024;
 pub struct Layout {
     pub size: [usize; 2],
     pub panels: Vec<crate::detect::Rect>,
+}
+
+impl Layout {
+    pub fn scaled_to(&self, target: [usize; 2]) -> Option<Vec<crate::detect::Rect>> {
+        if self.size == target {
+            return Some(self.panels.clone());
+        }
+        let [sw, sh] = self.size;
+        let [tw, th] = target;
+        if sw == 0 || sh == 0 || tw == 0 || th == 0 {
+            return None;
+        }
+        // Aspect ratios must match within rounding error from resizing.
+        let lhs = (sw as u128) * (th as u128);
+        let rhs = (tw as u128) * (sh as u128);
+        let tol = (sw.max(tw) as u128 + sh.max(th) as u128) * 2;
+        if lhs.abs_diff(rhs) > tol {
+            return None;
+        }
+        let scale = |v: u32, from: usize, to: usize| -> u32 {
+            ((u64::from(v) * to as u64 + from as u64 / 2) / from as u64).min(to as u64) as u32
+        };
+        let mut panels = Vec::with_capacity(self.panels.len());
+        for &[l, t, r, b] in &self.panels {
+            let nl = scale(l, sw, tw);
+            let nt = scale(t, sh, th);
+            let nr = scale(r, sw, tw);
+            let nb = scale(b, sh, th);
+            if nl >= nr || nt >= nb {
+                return None;
+            }
+            panels.push([nl, nt, nr, nb]);
+        }
+        (!panels.is_empty()).then_some(panels)
+    }
 }
 
 pub type Layouts = BTreeMap<usize, Layout>;
@@ -151,7 +186,10 @@ fn write_list(file: &Path, lines: impl Iterator<Item = String>) -> io::Result<()
         }
     }
     if text.is_empty() {
-        return fs::remove_file(file);
+        return match fs::remove_file(file) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
     }
     private_dir(file.parent().unwrap())?;
     replace(file, text.as_bytes())
@@ -411,89 +449,294 @@ pub fn export_layouts_json(layouts: &Layouts) -> String {
     out
 }
 
-pub fn import_layouts_json(text: &str) -> io::Result<Layouts> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid panel edits JSON");
-    // Minimal parser matching export_layouts_json format without extra dependencies.
-    let mut layouts = Layouts::new();
-    let body = text
-        .split_once("\"pages\"")
-        .map(|(_, rest)| rest)
-        .ok_or_else(invalid)?;
-    let mut rest = body;
-    while let Some(q1) = rest.find('"') {
-        let after_q1 = &rest[q1 + 1..];
-        let Some(q2) = after_q1.find('"') else {
-            break;
-        };
-        let key = &after_q1[..q2];
-        rest = &after_q1[q2 + 1..];
-        let Ok(page) = key.parse::<usize>() else {
-            continue;
-        };
-        let Some(size_pos) = rest.find("\"size\"") else {
-            return Err(invalid());
-        };
-        let after_size = &rest[size_pos..];
-        let (Some(sb), Some(se)) = (after_size.find('['), after_size.find(']')) else {
-            return Err(invalid());
-        };
-        let dims: Vec<usize> = after_size[sb + 1..se]
-            .split(',')
-            .filter_map(|s| s.trim().parse().ok())
-            .collect();
-        if dims.len() != 2 || dims[0] == 0 || dims[1] == 0 {
-            return Err(invalid());
+const MAX_IMPORT_BYTES: u64 = 512 * 1024;
+
+pub fn read_layouts_json_file(path: &Path) -> io::Result<Layouts> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Panel edits file exceeds 512 KiB",
+        ));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid UTF-8 in panel edits"))?;
+    import_layouts_json(text)
+}
+
+enum Json {
+    Object(Vec<(String, Json)>),
+    Array(Vec<Json>),
+    Number(u64),
+    Other,
+}
+
+struct JsonParser<'a> {
+    src: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
         }
-        let size = [dims[0], dims[1]];
-        let Some(pan_pos) = after_size.find("\"panels\"") else {
-            return Err(invalid());
-        };
-        let after_pan = &after_size[pan_pos..];
-        let Some(outer_start) = after_pan.find('[') else {
-            return Err(invalid());
-        };
-        let mut depth = 0usize;
-        let mut outer_end = None;
-        for (i, ch) in after_pan[outer_start..].char_indices() {
-            match ch {
-                '[' => depth += 1,
-                ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        outer_end = Some(outer_start + i);
-                        break;
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.src.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, byte: u8) -> Option<()> {
+        if self.peek() == Some(byte) {
+            self.pos += 1;
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        self.expect(b'"')?;
+        let mut out = String::new();
+        while self.pos < self.src.len() {
+            let b = self.src[self.pos];
+            self.pos += 1;
+            match b {
+                b'"' => return Some(out),
+                b'\\' => {
+                    let esc = *self.src.get(self.pos)?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' | b'\\' | b'/' => out.push(esc as char),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex =
+                                std::str::from_utf8(self.src.get(self.pos..self.pos + 4)?).ok()?;
+                            let code = u32::from_str_radix(hex, 16).ok()?;
+                            self.pos += 4;
+                            out.push(char::from_u32(code)?);
+                        }
+                        _ => return None,
                     }
                 }
+                c if c < 0x20 => return None,
+                _ => {
+                    // Preserve UTF-8 multi-byte sequences cleanly.
+                    let start = self.pos - 1;
+                    let s = std::str::from_utf8(&self.src[start..]).ok()?;
+                    let ch = s.chars().next()?;
+                    out.push(ch);
+                    self.pos = start + ch.len_utf8();
+                }
+            }
+        }
+        None
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Option<Json> {
+        if depth > 16 {
+            return None;
+        }
+        match self.peek()? {
+            b'{' => {
+                self.pos += 1;
+                let mut entries = Vec::new();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Some(Json::Object(entries));
+                }
+                loop {
+                    let key = self.parse_string()?;
+                    self.expect(b':')?;
+                    let value = self.parse_value(depth + 1)?;
+                    entries.push((key, value));
+                    match self.peek()? {
+                        b',' => self.pos += 1,
+                        b'}' => {
+                            self.pos += 1;
+                            return Some(Json::Object(entries));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'[' => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Some(Json::Array(items));
+                }
+                loop {
+                    items.push(self.parse_value(depth + 1)?);
+                    match self.peek()? {
+                        b',' => self.pos += 1,
+                        b']' => {
+                            self.pos += 1;
+                            return Some(Json::Array(items));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'"' => {
+                self.parse_string()?;
+                Some(Json::Other)
+            }
+            b'0'..=b'9' | b'-' => {
+                let start = self.pos;
+                if self.src[self.pos] == b'-' {
+                    self.pos += 1;
+                }
+                let digits_start = self.pos;
+                while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
+                if self.pos == digits_start {
+                    return None;
+                }
+                let mut float = false;
+                if self.src.get(self.pos) == Some(&b'.') {
+                    float = true;
+                    self.pos += 1;
+                    let frac_start = self.pos;
+                    while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                    if self.pos == frac_start {
+                        return None;
+                    }
+                }
+                if matches!(self.src.get(self.pos), Some(b'e' | b'E')) {
+                    float = true;
+                    self.pos += 1;
+                    if matches!(self.src.get(self.pos), Some(b'+' | b'-')) {
+                        self.pos += 1;
+                    }
+                    let exp_start = self.pos;
+                    while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                    if self.pos == exp_start {
+                        return None;
+                    }
+                }
+                if float || self.src[start] == b'-' {
+                    Some(Json::Other)
+                } else {
+                    let s = std::str::from_utf8(&self.src[start..self.pos]).ok()?;
+                    Some(Json::Number(s.parse().ok()?))
+                }
+            }
+            _ => {
+                for lit in [b"true".as_slice(), b"false", b"null"] {
+                    if self.src[self.pos..].starts_with(lit) {
+                        self.pos += lit.len();
+                        return Some(Json::Other);
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+pub fn import_layouts_json(text: &str) -> io::Result<Layouts> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid panel edits JSON");
+    let mut parser = JsonParser {
+        src: text.as_bytes(),
+        pos: 0,
+    };
+    let root = parser.parse_value(0).ok_or_else(invalid)?;
+    if parser.peek().is_some() {
+        return Err(invalid());
+    }
+    let Json::Object(root_entries) = root else {
+        return Err(invalid());
+    };
+    let pages_obj = root_entries
+        .into_iter()
+        .find_map(|(k, v)| (k == "pages").then_some(v))
+        .ok_or_else(invalid)?;
+    let Json::Object(page_entries) = pages_obj else {
+        return Err(invalid());
+    };
+    let mut layouts = Layouts::new();
+    for (key, value) in page_entries {
+        let page: usize = key.parse().map_err(|_| invalid())?;
+        let Json::Object(fields) = value else {
+            return Err(invalid());
+        };
+        let mut size = None;
+        let mut raw_panels = None;
+        for (k, v) in fields {
+            match k.as_str() {
+                "size" => size = Some(v),
+                "panels" => raw_panels = Some(v),
                 _ => {}
             }
         }
-        let outer_end = outer_end.ok_or_else(invalid)?;
-        let panels_slice = &after_pan[outer_start + 1..outer_end];
-        let mut panels = Vec::new();
-        let mut p = panels_slice;
-        while let (Some(a), Some(b)) = (p.find('['), p.find(']')) {
-            if b < a {
+        let Some(Json::Array(dims)) = size else {
+            return Err(invalid());
+        };
+        let [Json::Number(w), Json::Number(h)] = dims.as_slice() else {
+            return Err(invalid());
+        };
+        let (w, h) = (usize::try_from(*w).ok(), usize::try_from(*h).ok());
+        let (Some(w), Some(h)) = (w, h) else {
+            return Err(invalid());
+        };
+        if w == 0 || h == 0 {
+            return Err(invalid());
+        }
+        let Some(Json::Array(panel_items)) = raw_panels else {
+            return Err(invalid());
+        };
+        let mut panels = Vec::with_capacity(panel_items.len());
+        for item in panel_items {
+            let Json::Array(coords) = item else {
+                return Err(invalid());
+            };
+            let [
+                Json::Number(l),
+                Json::Number(t),
+                Json::Number(r),
+                Json::Number(b),
+            ] = coords.as_slice()
+            else {
+                return Err(invalid());
+            };
+            let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
+                u32::try_from(*l),
+                u32::try_from(*t),
+                u32::try_from(*r),
+                u32::try_from(*b),
+            ) else {
+                return Err(invalid());
+            };
+            if l >= r || t >= b || r as usize > w || b as usize > h {
                 return Err(invalid());
             }
-            let nums: Vec<u32> = p[a + 1..b]
-                .split(',')
-                .filter_map(|s| s.trim().parse().ok())
-                .collect();
-            if nums.len() != 4 {
-                return Err(invalid());
-            }
-            let [l, t, r, bt] = [nums[0], nums[1], nums[2], nums[3]];
-            if l >= r || t >= bt || r as usize > size[0] || bt as usize > size[1] {
-                return Err(invalid());
-            }
-            panels.push([l, t, r, bt]);
-            p = &p[b + 1..];
+            panels.push([l, t, r, b]);
         }
         if panels.is_empty() {
             return Err(invalid());
         }
-        layouts.insert(page, Layout { size, panels });
-        rest = &after_pan[outer_end + 1..];
+        layouts.insert(
+            page,
+            Layout {
+                size: [w, h],
+                panels,
+            },
+        );
     }
     Ok(layouts)
 }
@@ -549,7 +792,41 @@ mod tests {
         assert_eq!(saved[&4].panels[0], [4, 0, 8, 8]);
         assert!(book.set_layout(4, None).unwrap().is_empty());
         assert!(book.layouts().unwrap().is_empty());
+        // Replacing with an empty layout map when no file exists must succeed.
+        book.replace_layouts(&Layouts::new()).unwrap();
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn layout_scales_across_resolutions_and_rejects_mismatched_aspect() {
+        let layout = Layout {
+            size: [1365, 2048],
+            panels: vec![[0, 0, 1365, 1024], [0, 1024, 1365, 2048]],
+        };
+        let scaled = layout.scaled_to([2400, 3600]).unwrap();
+        assert_eq!(scaled, [[0, 0, 2400, 1800], [0, 1800, 2400, 3600]]);
+        assert!(layout.scaled_to([3600, 2400]).is_none());
+    }
+
+    #[test]
+    fn import_json_handles_key_order_and_rejects_malformed_arrays() {
+        let reordered =
+            r#"{"pages":{"2":{"panels":[[0,0,50,100],[50,0,100,100]],"size":[100,100]}}}"#;
+        let parsed = import_layouts_json(reordered).unwrap();
+        assert_eq!(parsed[&2].size, [100, 100]);
+        assert_eq!(parsed[&2].panels.len(), 2);
+        assert!(import_layouts_json(r#"{"pages":{}}"#).unwrap().is_empty());
+        for bad in [
+            r#"{"pages":{"0":{"size":[100,"x",100],"panels":[[0,0,50,50]]}}}"#,
+            r#"{"pages":{"0":{"size":[100,100],"panels":[[0,"bad",0,50,50]]}}}"#,
+            r#"{"pages":"not-an-object"}"#,
+            r#"{"pages":{}} trailing"#,
+        ] {
+            assert!(
+                import_layouts_json(bad).is_err(),
+                "expected error for {bad}"
+            );
+        }
     }
 
     #[test]

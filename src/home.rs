@@ -10,8 +10,11 @@ struct Cover {
 }
 
 fn cover(ctx: &Context, path: &Path) -> Cover {
-    let title = Book::title(path);
     if let Ok(book) = Book::open(path) {
+        let title = book
+            .comic_info()
+            .and_then(|c| c.title)
+            .unwrap_or_else(|| Book::title(path));
         let saved = Progress::open(path).read();
         let page = saved.map_or(0, |p| p.page).min(book.len() - 1) + 1;
         let mut status = format!("Page {page} / {}", book.len());
@@ -31,7 +34,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
         };
     }
     Cover {
-        title,
+        title: Book::title(path),
         image: None,
         status: "File unavailable".into(),
         fraction: 0.,
@@ -75,11 +78,15 @@ impl Home {
     }
 
     fn show(&mut self, ui: &mut Ui, opening: bool) -> Option<(PathBuf, bool)> {
-        if let Ok((path, cover)) = self.results.try_recv() {
-            self.busy = false;
-            if let Some((_, slot)) = self.cards.iter_mut().find(|(p, _)| *p == path) {
-                *slot = Some(cover);
+        match self.results.try_recv() {
+            Ok((path, cover)) => {
+                self.busy = false;
+                if let Some((_, slot)) = self.cards.iter_mut().find(|(p, _)| *p == path) {
+                    *slot = Some(cover);
+                }
             }
+            Err(mpsc::TryRecvError::Disconnected) => self.busy = false,
+            Err(mpsc::TryRecvError::Empty) => {}
         }
         if self.sample {
             let (path, cover) = &self.cards[0];
@@ -257,6 +264,8 @@ impl Reader {
         self.opening.cancel();
         self.remember();
         self.book = None;
+        self.current_path = None;
+        self.title.clear();
         self.progress = None;
         self.layouts.clear();
         self.editor = None;

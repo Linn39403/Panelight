@@ -206,7 +206,7 @@ const previews = (() => {
     stopEdge();
     if (!e.deltaY || e.ctrlKey || e.metaKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     e.preventDefault();
-    move(cursor + Math.sign(e.deltaY));
+    move(cursor + (rtl ? -1 : 1) * Math.sign(e.deltaY));
   };
   range.oninput = () => move(range.valueAsNumber);
   byId("previewClose").onclick = close;

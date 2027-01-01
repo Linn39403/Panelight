@@ -171,7 +171,7 @@ const library = (() => {
     for (const item of recent) {
       const panel = add(grid, "div");
       const card = add(panel, "button", "", open(() => openComic(item.files)));
-      const saved = restore(item.id), n = saved?.number || 1;
+      const saved = restore(item.id), n = Math.min(item.total, Math.max(1, saved?.number || 1));
       const frame = add(card, "span");
       frame.append(item.canvas);
       add(frame, "span", Math.floor(100*n/item.total) + "%");

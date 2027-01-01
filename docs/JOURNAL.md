@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed CBZ panel export and edit import to scale saved custom panel layouts across resolutions (including pages above 2048 px and PDFs), hardened JSON edit import, and added `.jfif`/`.apng` desktop support.
+- Improved EPUB reading order using the OPF `<spine>` and `page-progression-direction="rtl"`, decoded XML entities in `ComicInfo.xml` across ZIP/RAR/7z/TAR, and used `ComicInfo.xml` titles on desktop Home.
+- Fixed desktop spread stepping around landscape pages, RTL spread double-click targeting, continuous vertical scroll wheel/page handoff, RTL footer scrubber and drag history, modal input gating (`?`), settings startup rewrite, and hidden thumbnail cache eviction.
+- Fixed web reader Settings bookmark label on compact layouts, Fit Width pointer/touch panning and horizontal arrow panning, transparent image compositing on dark themes, offline PWA worker/Wasm precaching, and RTL preview/scrubber controls.
 - In Guided view, AI combines side-by-side panels into one rectangle when it detects multiple lines of dialogue crossing the gutter. The shared balloon appears once. Thumbnails and exports use the same crop. Lite's panel detection is unchanged.
 - Added regression tests for shared dialogue in both reading directions. A ten-panel test page gives nine reading steps, while ordinary gutters and isolated marks keep panels separate.
 - Desktop Home shows the version beside the edition. Desktop and web Settings show both. The web reader uses the same version for its offline cache.

@@ -779,3 +779,118 @@ fn export_panels_cbz_writes_cropped_panel_pages() {
     assert_eq!(exported.len(), 3);
     std::fs::remove_file(out).unwrap();
 }
+
+#[test]
+fn export_panels_cbz_scales_base_edits_for_high_res_pages() {
+    let dir = std::env::temp_dir().join(format!("panelight-hires-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img_path = dir.join("page.png");
+    image::RgbImage::new(2400, 3000).save(&img_path).unwrap();
+    let book = Book::open(&img_path).unwrap();
+    // Layouts are saved at base resolution (long edge capped at 2048).
+    let mut layouts = progress::Layouts::new();
+    layouts.insert(
+        0,
+        progress::Layout {
+            size: [1638, 2048],
+            panels: vec![[0, 0, 1638, 1024], [0, 1024, 1638, 2048]],
+        },
+    );
+    let out = dir.join("panels.cbz");
+    let count = export::panels_to_cbz(&book, &layouts, false, false, &out, None).unwrap();
+    assert_eq!(count, 2);
+    let exported = Book::open(&out).unwrap();
+    assert_eq!(exported.len(), 2);
+    assert_eq!(
+        exported
+            .reader()
+            .page_limited(0, 4096)
+            .unwrap()
+            .0
+            .dimensions(),
+        (2400, 1500)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn spread_mode_steps_by_one_on_landscape_pages() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.guided = false;
+    reader.spread = true;
+    // Current page is landscape: only 1 page is shown, so Next must advance by 1, not 2.
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(400, 200)));
+    reader.ahead.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 300)));
+    reader.step(&ctx, true, false);
+    assert_eq!(reader.page, 1);
+}
+
+#[test]
+fn scroll_mode_pans_on_wheel_and_advances_past_seam() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.guided = false;
+    reader.scroll_mode = true;
+    reader.fit_width = true;
+    reader.align_top = true;
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 400)));
+    reader.ahead.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 400)));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
+    let run = |reader: &mut Reader, wheel: Option<f32>| {
+        let mut input = RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        if let Some(dy) = wheel {
+            input.events.push(Event::PointerMoved(pos2(200., 150.)));
+            input.events.push(Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0., dy),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        ctx.run_ui(input, |ui| reader.canvas(ui))
+            .drop_without_applying_deltas();
+    };
+    run(&mut reader, None);
+    let top_pan = reader.pan.y;
+    assert_eq!(reader.page, 0);
+    // Small wheel scrolls pan without jumping pages.
+    run(&mut reader, Some(-100.));
+    assert_eq!(reader.page, 0);
+    assert!(reader.pan.y < top_pan);
+    // Scrolling past the entire first page hands off to page 1.
+    for _ in 0..10 {
+        if reader.page == 1 {
+            break;
+        }
+        run(&mut reader, Some(-200.));
+    }
+    assert_eq!(reader.page, 1);
+}
+
+#[test]
+fn help_modal_blocks_wheel_and_home_clears_path() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.current_path = Some("sample.cbz".into());
+    reader.title = "Sample".into();
+    reader.current.panels = vec![[0, 0, 40, 40], [40, 0, 80, 40]];
+    reader.help_open = true;
+    let mut input = RawInput::default();
+    input.events.push(Event::PointerMoved(pos2(100., 100.)));
+    input.events.push(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0., -1.),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    ctx.run_ui(input, |ui| reader.wheel(ui))
+        .drop_without_applying_deltas();
+    assert_eq!(reader.panel, 0);
+    reader.go_home();
+    assert!(reader.current_path.is_none());
+    assert!(reader.title.is_empty());
+}

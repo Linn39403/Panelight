@@ -103,8 +103,9 @@ impl OpenBook {
         let (requests, jobs) = mpsc::channel();
         let (done, results) = mpsc::channel();
         std::thread::spawn(move || {
+            let mut reader = source.reader();
             for page in jobs {
-                let thumbnail = source.reader().thumbnail(page);
+                let thumbnail = reader.thumbnail(page);
                 let handle = thumbnail.ok().map(|image| texture(&ctx, &image));
                 if done.send((page, handle)).is_err() {
                     break;
@@ -153,5 +154,13 @@ impl OpenBook {
             self.busy = self.requests.send(next).is_ok();
         }
         &self.cache
+    }
+
+    pub fn clear_visible(&mut self, slot: usize) {
+        if !self.ranges[slot].is_empty() {
+            self.ranges[slot] = 0..0;
+            self.cache
+                .retain(|index, _| self.ranges.iter().any(|range| range.contains(index)));
+        }
     }
 }

@@ -26,16 +26,34 @@ async function readPage(blob, thumbnail = false) {
     const scale = Math.min(1, (thumbnail ? 192 : 1024) / longest);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     const canvas = new OffscreenCanvas(w, h);
-    const ctx = canvas.getContext("2d", {alpha:false});
-    ctx.fillStyle = "white";
-    ctx.fillRect(0,0,w,h);
+    if (thumbnail) {
+      const ctx = canvas.getContext("2d", {alpha:false});
+      ctx.fillStyle = "white";
+      ctx.fillRect(0,0,w,h);
+      ctx.drawImage(bitmap,0,0,w,h);
+      return canvas.convertToBlob({type:"image/jpeg", quality:0.78});
+    }
+    const ctx = canvas.getContext("2d");
     ctx.drawImage(bitmap,0,0,w,h);
-    if (thumbnail) return canvas.convertToBlob({type:"image/jpeg", quality:0.78});
-    const bounds = panels(w, h, ctx.getImageData(0,0,w,h).data);
+    const data = ctx.getImageData(0,0,w,h).data;
+    let hasAlpha = false;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i+3];
+      if (a < 255) {
+        hasAlpha = true;
+        const inv = 255 - a;
+        data[i] = (data[i] * a + 255 * inv + 127) / 255 | 0;
+        data[i+1] = (data[i+1] * a + 255 * inv + 127) / 255 | 0;
+        data[i+2] = (data[i+2] * a + 255 * inv + 127) / 255 | 0;
+        data[i+3] = 255;
+      }
+    }
+    const bounds = panels(w, h, data);
     const reversed = boxes(rtlPanels(bounds));
-    if (longest > 2048) {
-      canvas.width = Math.max(1, Math.round(width * 2048 / longest));
-      canvas.height = Math.max(1, Math.round(height * 2048 / longest));
+    if (longest > 2048 || hasAlpha) {
+      const outScale = Math.min(1, 2048 / longest);
+      canvas.width = Math.max(1, Math.round(width * outScale));
+      canvas.height = Math.max(1, Math.round(height * outScale));
       ctx.fillStyle = "white";
       ctx.fillRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
@@ -86,8 +104,8 @@ async function handle(data) {
         const ext = file.name.split(".").pop().toLowerCase();
         if (ext === "pdf") {
           if (file.size > 256 * 1024 * 1024) throw Error("PDF exceeds the 256 MiB limit.");
-          const module = await import("./pdf.js");
-          await module.default();
+          const module = await import("./pdf.js?v=8");
+          await module.default({module_or_path:new URL("./pdf_bg.wasm?v=8", import.meta.url)});
           pdf = new module.Document(new Uint8Array(await file.arrayBuffer()));
         } else if (!/^(png|jpg|jpeg|jfif|webp|gif|bmp|apng)$/.test(ext)) {
           book = new Comic(file.size, ext);

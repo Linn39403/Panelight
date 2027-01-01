@@ -13,8 +13,8 @@ use std::{
 };
 
 pub const EXTENSIONS: &[&str] = &[
-    "cbz", "cbr", "cb7", "cbt", "epub", "zip", "rar", "7z", "tar", "pdf", "jpg", "jpeg", "png",
-    "webp", "bmp", "gif",
+    "cbz", "cbr", "cb7", "cbt", "epub", "zip", "rar", "7z", "tar", "pdf", "jpg", "jpeg", "jfif",
+    "png", "apng", "webp", "bmp", "gif",
 ];
 const PDF_LONG_EDGE: u32 = 3200;
 const MAX_PDF_BYTES: u64 = 256 * 1024 * 1024;
@@ -92,7 +92,7 @@ impl Book {
     pub fn len(&self) -> usize {
         match self {
             Self::Images(paths) => paths.len(),
-            Self::Archive(archive) => archive.lock().unwrap().len(),
+            Self::Archive(archive) => archive.lock().unwrap_or_else(|e| e.into_inner()).len(),
             Self::Pdf(pdf) => pdf.pages().len(),
         }
     }
