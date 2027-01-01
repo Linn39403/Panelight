@@ -20,6 +20,8 @@ sevenz-rust2.workspace = true
 tar.workspace = true
 ort = { version = "=2.0.0-rc.12", optional = true }
 rfd = "0.17"
+same-file = "1"
+tempfile = "3"
 zip.workspace = true
 
 [profile.release]

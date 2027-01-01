@@ -132,6 +132,7 @@ struct ExportDialog {
 }
 
 struct PendingExport {
+    approved: Option<same_file::Handle>,
     pages: Vec<usize>,
     format: export::ExportFormat,
     encoding: export::ImageEncoding,
@@ -579,6 +580,7 @@ impl Reader {
                     config.format,
                     config.encoding,
                     &out,
+                    config.approved,
                     Some(&worker_progress.0),
                     Some(&worker_cancel),
                 )
@@ -736,6 +738,7 @@ impl Reader {
                             && let Ok(pages) = selection
                         {
                             confirm = Some(PendingExport {
+                                approved: None,
                                 pages,
                                 format: dlg.format,
                                 encoding: dlg.encoding,
