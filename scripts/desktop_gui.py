@@ -30,7 +30,7 @@ def xdo(*args):
 
 
 class Desktop:
-    def __init__(self, app):
+    def __init__(self, app, edition):
         self.app = app
         if LINUX:
             self.window = xdo("search", "--onlyvisible", "--name", "Panelight").splitlines()[-1]
@@ -42,13 +42,15 @@ class Desktop:
             import Quartz as q
             from AppKit import NSRunningApplication
             NSRunningApplication.runningApplicationWithProcessIdentifier_(app.pid).activateWithOptions_(2)
-            bounds = next(w["kCGWindowBounds"] for w in q.CGWindowListCopyWindowInfo(1, 0)
-                          if w["kCGWindowOwnerPID"] == app.pid and w["kCGWindowLayer"] == 0)
+            def window_bounds():
+                return next((w["kCGWindowBounds"] for w in q.CGWindowListCopyWindowInfo(1, 0)
+                             if w["kCGWindowOwnerPID"] == app.pid and w["kCGWindowLayer"] == 0), None)
+            bounds = wait(window_bounds, "Mac window", app)
             self.rect = [int(bounds[k]) for k in ("X", "Y", "Width", "Height")]
         else:
             import ctypes.wintypes as win
             user = ctypes.windll.user32
-            self.window = user.FindWindowW(None, "Panelight " + os.environ["GUI_EDITION"])
+            self.window = user.FindWindowW(None, "Panelight " + edition)
             owner = win.DWORD()
             user.GetWindowThreadProcessId(self.window, ctypes.byref(owner))
             if owner.value != app.pid:
@@ -61,13 +63,18 @@ class Desktop:
         if not LINUX:
             import pyautogui
             self.input = pyautogui
+            if MAC and not self.focused():
+                x, y, w, _ = self.rect
+                self.input.click(x + w // 2, y + 12)
 
     def focused(self):
         if LINUX:
             return xdo("getwindowfocus") == self.window
         if MAC:
-            from AppKit import NSWorkspace
-            return NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() == self.app.pid
+            import Quartz as q
+            windows = q.CGWindowListCopyWindowInfo(1, 0)
+            return next((w["kCGWindowOwnerPID"] for w in windows
+                         if w["kCGWindowLayer"] == 0), None) == self.app.pid
         return ctypes.windll.user32.GetForegroundWindow() == self.window
 
     def key(self, key):
@@ -146,7 +153,6 @@ def exercise(exe, sample, profile, edition):
     if reason:
         return "SKIP " + reason
     profile.mkdir()
-    os.environ["GUI_EDITION"] = edition
     env = dict(os.environ, XDG_STATE_HOME=str(profile), XDG_CONFIG_HOME=str(profile / "config"))
     if os.name == "nt":
         env.update(GALLIUM_DRIVER="llvmpipe", LIBGL_ALWAYS_SOFTWARE="1")
@@ -163,7 +169,7 @@ def exercise(exe, sample, profile, edition):
             saved = wait(lambda: next(position.glob("?" * 16), None), "position", app, 60)
             # A saved file can predate launch. Wait for a visible window and a painted crop too.
             time.sleep(1)
-            desktop = Desktop(app)
+            desktop = Desktop(app, edition)
 
             def at(page, panel):
                 expected = [str(page), str(panel), "true", str(phase == "rtl").lower()]

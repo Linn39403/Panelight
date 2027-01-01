@@ -66,7 +66,12 @@ fn corrections() {
     if std::env::var_os("PANELIGHT_CHECK_IMPORT").is_some() {
         layout.panels.reverse();
         let imported = read_layouts_json_file(&root.join("web.json")).unwrap();
-        assert_eq!(imported, Layouts::from([(0, layout)]));
+        assert_eq!(imported.len(), 1);
+        // Web detection uses a 1024-pixel long edge. Compare in that space
+        // to preserve the reader's actual rounding at the middle boundary.
+        let web = &imported[&0];
+        assert_eq!(web.size, [683, 1024]);
+        assert_eq!(web.panels, layout.scaled_to(web.size).unwrap());
     } else {
         let json = export_layouts_json(&Layouts::from([(0, layout)]));
         fs::write(root.join("desktop.json"), json).unwrap();

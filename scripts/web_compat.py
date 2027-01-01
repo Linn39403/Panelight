@@ -128,9 +128,13 @@ def run(engine, channel, server, tmp):
             page.on("pageerror", lambda e: errors.append(str(e)))
             ready(page, url)
             assert page.evaluate("window.previousBuild")
-            server.offline = True
+            print("Installed", page.evaluate("""async () => [await caches.keys(),
+                !!await caches.match('./index.html'), !!await caches.match('./')]"""), flush=True)
             page.reload()
+            page.wait_for_function("document.querySelector('#art img').naturalWidth > 0")
+            server.offline = True
             page.goto(url + "?offline=1")
+            page.reload()
             exercise(page, book)
             server.offline = False
             worker.write_bytes(first)
