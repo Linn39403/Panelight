@@ -31,7 +31,7 @@ class Site(SimpleHTTPRequestHandler):
 
 def ready(page, url):
     page.goto(url)
-    page.wait_for_function("!!navigator.serviceWorker.controller")
+    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
     page.wait_for_function("document.querySelector('#art img').naturalWidth > 0")
 
 
@@ -68,6 +68,7 @@ def exercise(page, book):
     page.keyboard.press("i")
     page.wait_for_function("document.body.classList.contains('invert')")
     page.locator("#settings").click()
+    page.locator("#settingsDialog summary").filter(has_text="Export & import").click()
     with page.expect_download() as download:
         page.locator("#exportEdits").click()
     download.value.save_as(OUT / "web.json")
@@ -129,6 +130,7 @@ def run(engine, channel, server, tmp):
             assert page.evaluate("window.previousBuild")
             server.offline = True
             page.reload()
+            page.goto(url + "?offline=1")
             exercise(page, book)
             server.offline = False
             worker.write_bytes(first)
@@ -184,6 +186,7 @@ if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDirectory() as tmp:
         site.offline = False
         threading.Thread(target=site.serve_forever, daemon=True).start()
+        print(f"Testing {name}", flush=True)
         with sync_playwright() as pw:
             channel = name if name in ("chrome", "msedge") else None
             run(pw.chromium if channel else getattr(pw, name), channel, site, Path(tmp))

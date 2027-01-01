@@ -92,7 +92,11 @@ class Desktop:
             xdo("click", 4 if steps > 0 else 5)
         else:
             self.input.moveTo(*point)
-            self.input.scroll(steps)
+            time.sleep(.2)
+            if MAC:
+                self.input.scroll(steps)
+            else:
+                ctypes.windll.user32.mouse_event(0x800, 0, 0, 120 * steps, 0)
         time.sleep(.4)
 
     def capture(self):
@@ -106,7 +110,9 @@ def available():
         raise RuntimeError("Native input requires a disposable hosted runner")
     if MAC:
         import Quartz as q
-        if not q.AXIsProcessTrusted() or not q.CGPreflightScreenCaptureAccess():
+        services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        services.AXIsProcessTrusted.restype = ctypes.c_bool
+        if not services.AXIsProcessTrusted() or not q.CGPreflightScreenCaptureAccess():
             return "macOS Accessibility or Screen Recording unavailable"
     if os.name == "nt":
         user = ctypes.windll.user32
@@ -225,6 +231,9 @@ def exercise(exe, sample, profile, edition):
                 skips.append("native file chooser unavailable")
             else:
                 desktop.key("escape")
+                if LINUX:
+                    # Bare Xvfb has no window manager to transfer focus back.
+                    xdo("windowfocus", desktop.window)
                 wait(desktop.focused, "dialog return", app)
             desktop.key("pagedown")
             at(3, 0)
