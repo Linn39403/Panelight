@@ -2,6 +2,8 @@
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
+To check your edition and version, open the settings gear and look at the bottom. The desktop app also shows the version next to the edition on Home.
+
 - **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
 - **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts.
 

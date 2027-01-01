@@ -23,7 +23,7 @@ pub fn detect(image: &RgbImage, _use_model: bool) -> Result<Vec<Rect>, String> {
             match boxes.len() {
                 0 => (),
                 1 => return Ok(boxes), // Confident full page, no gutters to check.
-                _ => return Ok(finish(&preview(image), size, boxes)),
+                _ => return Ok(finish_model(&preview(image), size, boxes)),
             }
         }
     }
@@ -111,6 +111,102 @@ fn fragmented_layout(gray: &GrayImage, (w, h): (u32, u32), boxes: &[Rect]) -> bo
 
 fn scale(v: u32, from: u32, to: u32) -> u32 {
     (v * to + from / 2) / from
+}
+
+// The model can find two frames even when lettering bridges their gutter.
+// Join them before navigation, thumbnails and export consume the rectangles.
+#[cfg(feature = "ai")]
+fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rect> {
+    let mut panels = finish(gray, size, boxes);
+    let mut gutter_boxes = None;
+    let (w, h) = size;
+    let (tw, th) = gray.dimensions();
+    panels.dedup_by(|right, left| {
+        let [l, t, a, b] = *left;
+        let [z, y, r, v] = *right;
+        if a >= z || t.abs_diff(y).max(b.abs_diff(v)) > (b - t).min(v - y) / 10 {
+            return false;
+        }
+        let row = [
+            scale(l, w, tw),
+            scale(t.max(y), h, th),
+            scale(r, w, tw),
+            scale(b.min(v), h, th),
+        ];
+        if !shared_balloon(gray, row, scale(a, w, tw), scale(z, w, tw)) {
+            return false;
+        }
+        // A tight model box can shave off the first letter at the outer edge.
+        // Use Lite's paper boundaries when they describe this same pair.
+        let joined = [l, t.min(y), r, b.max(v)];
+        let tolerance = (r - l).min(joined[3] - joined[1]) / 20;
+        *left = gutter_boxes
+            .get_or_insert_with(|| gutters(gray, size))
+            .iter()
+            .copied()
+            .find(|bounds| {
+                bounds
+                    .iter()
+                    .zip(joined)
+                    .all(|(&u, v)| u.abs_diff(v) <= tolerance)
+            })
+            .unwrap_or(joined);
+        true
+    });
+    panels
+}
+
+// Look for repeated lines of ink across a narrow seam, separated by
+// white space that continues well into both frames inside a balloon.
+#[cfg(feature = "ai")]
+fn shared_balloon(gray: &GrayImage, [l, t, r, b]: Rect, a: u32, z: u32) -> bool {
+    let side = (a - l).min(r - z);
+    let gap = z - a;
+    if side < 24 || b - t < 32 || gap < 2 || gap > side / 4 {
+        return false;
+    }
+    let wing = side / 7;
+    let mut lines = 0;
+    let mut print = 0;
+    let mut last = t;
+    for y in t..b {
+        if y - last > 3 {
+            print = 0;
+        }
+        let ink = |x| gray.get_pixel(x, y)[0] < 160;
+        let paper = |x| gray.get_pixel(x, y)[0] >= 210;
+        if (a..z).any(ink) {
+            let count = (a - wing..z + wing).filter(|&x| ink(x)).count() as u32;
+            if count * 10 >= gap + wing * 2
+                && count * 3 < (gap + wing * 2) * 2
+                && (a - wing..a).any(ink)
+                && (z..z + wing).any(ink)
+            {
+                print += 1;
+                last = y;
+            }
+            continue;
+        }
+        if print < 2 || !(a - wing..z + wing).all(paper) {
+            continue;
+        }
+        // Require artwork on both sides. A blank page margin isn't a balloon.
+        let Some(x) = (l..a - wing).rev().find(|&x| !paper(x)) else {
+            continue;
+        };
+        let Some(u) = (z + wing..r).find(|&x| !paper(x)) else {
+            continue;
+        };
+        if (a - x) * 4 > (a - l) * 3 || (u - z) * 4 > (r - z) * 3 {
+            continue;
+        }
+        lines += 1;
+        if lines == 2 {
+            return true;
+        }
+        print = 0;
+    }
+    false
 }
 
 // A balloon can replace the frame edge and leave several lines outside a
@@ -673,6 +769,63 @@ mod tests {
         assert!(panels.contains(&[10, 10, 170, 240]), "{panels:?}");
         assert!(panels.contains(&[225, 10, 315, 88]));
         assert!(panels.contains(&[190, 90, 350, 240]));
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn shared_dialogue_merges_only_the_joined_pair() {
+        let mut frames = vec![];
+        for top in [50, 520] {
+            for left in [20, 180, 340, 500] {
+                frames.push([left, top, left + 140, top + 220]);
+            }
+            frames.push([20, top + 240, 640, top + 450]);
+        }
+        let page = GrayImage::from_fn(660, 1000, |x, y| {
+            let ink = if (275..400).contains(&x) && (50..116).contains(&y) {
+                y % 10 < 6 && (x + y) % 6 < 2
+            } else {
+                frames
+                    .iter()
+                    .any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y))
+            };
+            image::Luma([if ink { 20 } else { 255 }])
+        });
+        let size = (1320, 2000);
+        let mut model: Vec<_> = frames.iter().map(|frame| frame.map(|v| v * 2)).collect();
+        let mut expected = model.clone();
+        expected[1] = [360, 100, 960, 540];
+        expected.remove(2);
+        assert_eq!(detect_gray(&page, size), expected);
+        // The model clipped the left edge and overshot the bottom slightly.
+        model[1][0] += 6;
+        model[2][3] += 4;
+        let mut panels = finish_model(&page, size, model);
+        assert_eq!(panels, expected);
+        order(&mut panels, true);
+        assert_eq!(panels[..3], [expected[2], expected[1], expected[0]]);
+        order(&mut panels, false);
+        assert_eq!(panels, expected);
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn ordinary_gutters_and_single_marks_keep_separate_frames() {
+        for mark in 0..3 {
+            let page = GrayImage::from_fn(320, 240, |x, y| {
+                let ink = if (100..220).contains(&x) && y < 60 {
+                    y < 6 && (mark == 1 || (mark == 2 && (x + y) % 6 < 2))
+                } else {
+                    !(150..170).contains(&x)
+                };
+                image::Luma([if ink { 20 } else { 255 }])
+            });
+            let frames = vec![[0, 0, 150, 240], [170, 0, 320, 240]];
+            assert_eq!(
+                finish_model(&page, page.dimensions(), frames.clone()),
+                frames
+            );
+        }
     }
 
     #[test]

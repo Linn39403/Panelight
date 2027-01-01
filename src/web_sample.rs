@@ -28,8 +28,15 @@ fn export() -> Result<(), Box<dyn std::error::Error>> {
     script.push_str("];\n");
     fs::write(out.join("sample.js"), script)?;
     fs::copy("assets/panelight.svg", out.join("panelight.svg"))?;
+    // Keep the offline reader's cache and its displayed version in sync.
+    for name in ["index.html", "sw.js"] {
+        let template = fs::read_to_string(Path::new("web").join(name))?;
+        fs::write(
+            out.join(name),
+            template.replace("{{VERSION}}", crate::VERSION),
+        )?;
+    }
     for name in [
-        "index.html",
         "reader.css",
         "reader.js",
         "worker.js",
@@ -40,7 +47,6 @@ fn export() -> Result<(), Box<dyn std::error::Error>> {
         "library.css",
         "library.js",
         "manifest.json",
-        "sw.js",
     ] {
         fs::copy(Path::new("web").join(name), out.join(name))?;
     }

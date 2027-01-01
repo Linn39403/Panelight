@@ -1,4 +1,4 @@
-use crate::{GOLD, INK};
+use crate::{APP_NAME, GOLD, INK, MUTED, VERSION};
 use eframe::egui::{self, *};
 use std::{fs, path::PathBuf};
 
@@ -115,6 +115,12 @@ impl Settings {
                     self.dim = 0.;
                     self.warmth = 0.;
                 }
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("{APP_NAME} {VERSION}"))
+                        .color(MUTED)
+                        .size(12.),
+                );
             });
 
         // Save once after a drag instead of writing on every frame.

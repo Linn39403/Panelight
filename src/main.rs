@@ -28,6 +28,12 @@ use dialog::Action;
 use eframe::egui::{self, *};
 use std::{path::PathBuf, time::Duration};
 
+const APP_NAME: &str = if cfg!(feature = "ai") {
+    "Panelight AI"
+} else {
+    "Panelight Lite"
+};
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const SAMPLE: &str = "sample/Last Train to Orbit.cbz";
 const GOLD: Color32 = Color32::from_rgb(255, 205, 85);
 const MIN_ZOOM: f32 = 0.25;
@@ -58,11 +64,7 @@ fn asset(name: &str) -> PathBuf {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_title(if cfg!(feature = "ai") {
-                "Panelight AI"
-            } else {
-                "Panelight Lite"
-            })
+            .with_title(APP_NAME)
             .with_inner_size([1160., 800.])
             .with_min_inner_size([780., 480.]),
         ..Default::default()
@@ -1076,6 +1078,7 @@ impl Reader {
                         .size(11.)
                         .strong(),
                 );
+                ui.label(RichText::new(VERSION).color(MUTED).size(12.));
                 ui.add_space(10.);
                 if ui
                     .button("Open file")

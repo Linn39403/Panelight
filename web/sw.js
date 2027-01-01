@@ -1,6 +1,6 @@
 "use strict";
 importScripts("./sample.js?v=5");
-const CACHE = "panelight-v11";
+const CACHE = "panelight-{{VERSION}}-v11";
 const SHELL = [
   "./",
   "./index.html",

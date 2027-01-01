@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In Guided view, AI combines side-by-side panels into one rectangle when it detects multiple lines of dialogue crossing the gutter. The shared balloon appears once. Thumbnails and exports use the same crop. Lite's panel detection is unchanged.
+- Added regression tests for shared dialogue in both reading directions. A ten-panel test page gives nine reading steps, while ordinary gutters and isolated marks keep panels separate.
+- Desktop Home shows the version beside the edition. Desktop and web Settings show both. The web reader uses the same version for its offline cache.
 - Recover closely spaced dialogue clipped at the top or bottom of a panel when the neighboring frame shows where the row ends.
 - Keep sparse pages together when detection isolates lettering or ornaments. Preserve small framed panels on light and dark backgrounds.
 - Respond to fractional mouse wheel notches and shorter precise scrolls over the comic on macOS.
