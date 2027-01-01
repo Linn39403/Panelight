@@ -14,8 +14,8 @@ OUT = Path("target/validation")
 
 
 class Site(SimpleHTTPRequestHandler):
-    def __init__(self, *args):
-        super().__init__(*args, directory="dist/web")
+    def __init__(self, request, address, server):
+        super().__init__(request, address, server, directory=server.site_root)
 
     def log_message(self, *args):
         pass
@@ -108,7 +108,8 @@ def run(engine, channel, server, tmp):
     errors = []
 
     def inspect(request):
-        if request.url.startswith(("data:", "blob:", "about:")):
+        # Edge also reports its browser-internal Downloads UI after a JSON download.
+        if urlsplit(request.url).scheme in {"data", "blob", "about", "chrome", "edge"}:
             return
         if (not request.url.startswith(url) or request.method != "GET" or request.post_data_buffer
                 or "Private-Canary" in unquote(request.url + str(request.headers))):
@@ -116,8 +117,8 @@ def run(engine, channel, server, tmp):
 
     opts = dict(channel=channel, headless=True)
     profile = tmp / "profile"
-    worker = Path("dist/web/sw.js")
-    reader = Path("dist/web/reader.js")
+    worker = server.site_root / "sw.js"
+    reader = server.site_root / "reader.js"
     first, script = worker.read_bytes(), reader.read_bytes()
     try:
         worker.write_bytes(first.replace(b'const CACHE = "', b'const CACHE = "panelight-old-'))
@@ -195,6 +196,7 @@ if __name__ == "__main__":
     name = sys.argv[1]
     ThreadingHTTPServer.request_queue_size = 64
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDirectory() as tmp:
+        site.site_root = shutil.copytree("dist/web", Path(tmp) / "site")
         site.offline = False
         threading.Thread(target=site.serve_forever, daemon=True).start()
         print(f"Testing {name}", flush=True)
