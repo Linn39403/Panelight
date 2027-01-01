@@ -130,7 +130,21 @@ impl Sink {
                     .append_data(&mut header, name, bytes)
                     .map_err(|e| e.to_string())
             }
-            Self::Folder(dir) => fs::write(dir.join(name), bytes).map_err(|e| e.to_string()),
+            Self::Folder(dir) => {
+                let path = dir.join(name);
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            format!("Cannot overwrite existing file {name}: {e}")
+                        } else {
+                            e.to_string()
+                        }
+                    })?;
+                file.write_all(bytes).map_err(|e| e.to_string())
+            }
         }
     }
 
@@ -187,6 +201,9 @@ pub fn export_panels(
                 panels.push([0, 0, w, h]);
             }
             for (pi, [l, t, r, b]) in panels.into_iter().enumerate() {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Err("Export cancelled".into());
+                }
                 let cw = r.saturating_sub(l).min(w.saturating_sub(l));
                 let ch = b.saturating_sub(t).min(h.saturating_sub(t));
                 if cw == 0 || ch == 0 {
@@ -209,6 +226,9 @@ pub fn export_panels(
                 sink.write_entry(&name, buf.get_ref())?;
                 count += 1;
             }
+        }
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("Export cancelled".into());
         }
         Ok(count)
     })();
@@ -350,6 +370,25 @@ mod tests {
                 .iter()
                 .all(|n| n.starts_with("0002_") && n.ends_with(".jpg"))
         );
+        // Folder export must refuse to overwrite existing panel files.
+        let existing = dir_path.join("0002_01.jpg");
+        let sentinel = b"keep-existing";
+        fs::write(&existing, sentinel).unwrap();
+        let overwrite_err = export_panels(
+            &book,
+            &layouts,
+            &[1],
+            false,
+            false,
+            ExportFormat::Folder,
+            ImageEncoding::Jpeg(85),
+            &dir_path,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(overwrite_err.contains("Cannot overwrite existing file 0002_01.jpg"));
+        assert_eq!(fs::read(&existing).unwrap(), sentinel);
         let _ = fs::remove_dir_all(&dir_path);
 
         // Cancelled export removes partial archive file.

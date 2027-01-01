@@ -1762,9 +1762,9 @@ impl eframe::App for Reader {
             self.apply_invert(ui.ctx());
         }
         // Keep imports and exports tied to the book that opened the sheet.
-        if self.dialog.is_none() {
+        if self.dialog.is_none() && self.export_dialog.is_none() {
             self.poll_open(ui.ctx());
-        } else {
+        } else if self.dialog.is_some() {
             ui.disable();
         }
         if self.editor.is_some() {
