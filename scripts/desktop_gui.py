@@ -55,7 +55,16 @@ class Desktop:
             user.GetWindowThreadProcessId(self.window, ctypes.byref(owner))
             if owner.value != app.pid:
                 raise RuntimeError("Cannot locate packaged reader window")
+            # Windows cascades new windows. Fit within the work area so the
+            # taskbar cannot cover the reader or contaminate captured pixels.
+            area = win.RECT()
+            if not user.SystemParametersInfoW(0x0030, 0, ctypes.byref(area), 0):
+                raise ctypes.WinError()
+            if not user.MoveWindow(self.window, area.left, area.top, min(1000, area.right - area.left),
+                                   min(700, area.bottom - area.top), True):
+                raise ctypes.WinError()
             user.SetForegroundWindow(self.window)
+            time.sleep(.5)
             bounds, origin = win.RECT(), win.POINT()
             user.GetClientRect(self.window, ctypes.byref(bounds))
             user.ClientToScreen(self.window, ctypes.byref(origin))
@@ -109,7 +118,7 @@ class Desktop:
     def capture(self):
         from PIL import ImageGrab
         x, y, w, h = self.rect
-        return ImageGrab.grab((x + w//3, y + h//4, x + 3*w//4, y + 3*h//4)).convert("RGB")
+        return ImageGrab.grab((x + w//3, y + h//4, x + 3*w//4, y + 2*h//3)).convert("RGB")
 
 
 def available():
