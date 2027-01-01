@@ -13,6 +13,8 @@ To check your edition and version, open the top-right **…** menu and look at t
 
 Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The web reader matches desktop with the **Guided | Page** toggle order and a single top-right **…** menu popover that keeps the page visible (no dimming backdrop) while adjusting background or reading comfort. Some browsers reserve shortcuts.
 
+For offline use, first load the demo online and allow its service worker to install. Reload while connected before disconnecting. The reader caches the app, sample and Lite archive reader. Open a PDF online first to cache the separate PDF module. A first visit without a connection cannot install the reader. Browser storage limits, private browsing and eviction can remove offline assets. If site storage is blocked or full, changes may last only in the current tab. Export important panel corrections before closing it.
+
 **Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Full-page view supports **Spread** (`S`), **Cover** offset (`Shift+S`), and vertical **Scroll** (`V`). Open the **…** menu to toggle **Night Ink** (`I`) or export/import panel edits as desktop-compatible JSON (`.panelight.json`).
 
 ## Desktop app

@@ -52,3 +52,23 @@ fn export() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "desktop half of the browser interoperability test"]
+fn corrections() {
+    use crate::progress::{Layout, Layouts, export_layouts_json, read_layouts_json_file};
+    let root = Path::new("target/validation");
+    fs::create_dir_all(root).unwrap();
+    let mut layout = Layout {
+        size: [1024, 1536],
+        panels: vec![[0, 0, 512, 1536], [512, 0, 1024, 1536]],
+    };
+    if std::env::var_os("PANELIGHT_CHECK_IMPORT").is_some() {
+        layout.panels.reverse();
+        let imported = read_layouts_json_file(&root.join("web.json")).unwrap();
+        assert_eq!(imported, Layouts::from([(0, layout)]));
+    } else {
+        let json = export_layouts_json(&Layouts::from([(0, layout)]));
+        fs::write(root.join("desktop.json"), json).unwrap();
+    }
+}
