@@ -153,7 +153,7 @@ impl Reader {
             spread_tex.is_none()
                 && scroll_tex.is_none()
                 && self.lens.enabled
-                && dest.contains(*p)
+                && dest.expand(48.).intersect(view).contains(*p)
                 && !self.modal_open()
                 && self.filmstrip.is_none()
                 && self.jump.is_none()
@@ -230,7 +230,8 @@ impl Reader {
         } else {
             ui.painter().image(id, dest, uv, Color32::WHITE);
             if let Some(at) = lens_at {
-                self.lens.paint(ui, at, id, dest, uv);
+                self.lens
+                    .paint(ui, at, id, dest, uv, self.settings.background);
             }
         }
         // Subtle reading comfort dim / warm night tint overlay.

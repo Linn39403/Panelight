@@ -1,6 +1,6 @@
 "use strict";
 importScripts("./sample.js?v=5");
-const CACHE = "panelight-{{VERSION}}-v14";
+const CACHE = "panelight-{{VERSION}}-v15";
 const SHELL = [
   "./",
   "./index.html",
@@ -8,8 +8,8 @@ const SHELL = [
   "./panelight.svg",
   "./sample.js?v=5",
   ...samplePages.flatMap(p => [p.src, p.thumb]),
-  "./reader.css?v=12",
-  "./reader.js?v=14",
+  "./reader.css?v=13",
+  "./reader.js?v=15",
   "./preview.css?v=4",
   "./preview.js?v=6",
   "./library.css?v=5",
