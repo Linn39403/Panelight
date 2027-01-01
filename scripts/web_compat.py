@@ -25,7 +25,7 @@ class Site(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "max-age=0, must-revalidate")
         super().end_headers()
 
 
@@ -101,7 +101,7 @@ def storage(browser, url, error):
 
 
 def run(engine, channel, server, tmp):
-    url = f"http://127.0.0.1:{server.server_port}/"
+    url = f"http://localhost:{server.server_port}/"
     book = tmp / "Private-Canary-813.cbz"
     shutil.copyfile("assets/sample/Last Train to Orbit.cbz", book)
     unexpected = []
@@ -128,8 +128,12 @@ def run(engine, channel, server, tmp):
             page.on("pageerror", lambda e: errors.append(str(e)))
             ready(page, url)
             assert page.evaluate("window.previousBuild")
-            print("Installed", page.evaluate("""async () => [await caches.keys(),
-                !!await caches.match('./index.html'), !!await caches.match('./')]"""), flush=True)
+            print("Installed", page.evaluate("""async () => {
+                const keys = await caches.keys();
+                const cache = await caches.open(keys[0]);
+                return [location.href, keys, (await cache.keys()).map(r => r.url),
+                        !!await cache.match('./index.html'), !!await cache.match('./')];
+            }"""), flush=True)
             page.reload()
             page.wait_for_function("document.querySelector('#art img').naturalWidth > 0")
             server.offline = True
@@ -187,6 +191,7 @@ def run(engine, channel, server, tmp):
 
 if __name__ == "__main__":
     name = sys.argv[1]
+    ThreadingHTTPServer.request_queue_size = 64
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDirectory() as tmp:
         site.offline = False
         threading.Thread(target=site.serve_forever, daemon=True).start()

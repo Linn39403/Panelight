@@ -24,7 +24,7 @@ jobs:
       - name: Install browser engines
         run: |
           python3 -m venv target/browser
-          target/browser/bin/pip install playwright==1.56.0
+          target/browser/bin/pip install playwright==1.60.0
           target/browser/bin/playwright install --with-deps firefox webkit msedge
       - name: Verify browsers and import each web edit into desktop
         run: |
