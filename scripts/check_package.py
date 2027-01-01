@@ -21,6 +21,9 @@ def unpack(archive, dest, edition):
     sample, = dest.rglob("Last Train to Orbit.cbz")
     if bool(list(dest.rglob("panels.onnx"))) != (edition == "AI"):
         raise ValueError("Incorrect model packaging")
+    if os.name == "nt" and os.getenv("PANELIGHT_TEST_MESA") == "1":
+        for name in ("opengl32.dll", "libgallium_wgl.dll"):
+            shutil.copyfile(Path("target/mesa/x64") / name, exe.parent / name)
     return exe, sample
 
 
@@ -55,9 +58,7 @@ def launch(exe, book, profile, edition, upgrade=False, monitor=False):
         while time.monotonic() - start < 90:
             if app.poll() is not None:
                 raise RuntimeError(f"{exe.name} exited early ({app.returncode})")
-            for path in (state / "panelight/positions").glob("*"):
-                if path.name.startswith("."):
-                    continue
+            for path in (state / "panelight/positions").glob("?" * 16):
                 try:
                     fields = path.read_text().split()
                 except (FileNotFoundError, PermissionError):
@@ -108,11 +109,16 @@ def check(edition, previous, root):
         raise ValueError("Changed profile or lost corrections/preferences")
     timings = {k: distribution([s[k] for s in samples]) for k in samples[0]}
     report = metadata(edition)
-    report.update(package=archive.name, sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+    report["host"]["test_mesa"] = os.getenv("PANELIGHT_TEST_MESA") == "1"
+    offline = linux and os.getenv("PANELIGHT_OFFLINE_TEST") == "1"
+    if offline and [s.split(":")[0].strip() for s in Path("/proc/net/dev").read_text().splitlines()[2:]] != ["lo"]:
+        raise RuntimeError("Expected an isolated network namespace")
+    report.update(offline="pass" if offline else "skip", package=archive.name, sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
                   fresh="pass", upgrade="pass", timings=timings,
-                  skipped=["physical input", "displays", "associations", "network isolation"])
+                  skipped=["physical input", "displays", "associations"]
+                  + ([] if offline else ["network isolation"]))
     publish("package", report, [archive.name, "Fresh and v0.5.2 upgrade passed.",
-                                "Skipped " + ", ".join(report["skipped"]),
+                                "Network isolation " + report["offline"], "Skipped " + ", ".join(report["skipped"]),
                                 *[f"- {k} {v}" for k, v in timings.items()]])
 
 

@@ -75,6 +75,7 @@ def scene(kind, n, path):
                 elif kind == "crossing" and row == 2:
                     # White balloon extends above the frame into the gutter.
                     fill([185, top - gap + 1, 405, top + 45], 255)
+                    box[1] = top - 3  # The reference crop includes all lettering.
                     text = [205, top - 3, 385, top + 25]
                     for x in range(205, 385, 8):
                         fill([x, top - 3, x + 4, top + 25], 0)

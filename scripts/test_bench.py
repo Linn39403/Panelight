@@ -27,7 +27,6 @@ class BenchTests(unittest.TestCase):
             page = scene("crossing", 49, path)
             boxes = [box.copy() for box in page["panels"]]
             self.assertEqual(len(boxes), 10)
-            boxes[5][1] -= 4
             self.assertEqual(score(page, boxes)["clipped"], 0)
             boxes[6][3] -= 48
             self.assertEqual(score(page, boxes)["clipped"], 1)

@@ -105,7 +105,10 @@ def probe(root, pages, edition):
                     raise ValueError(f"Unexpected case {i} or dimensions {w} x {h}")
                 results.append(dict(ms=int(ns) / 1e6, fallback=json.loads(fallback),
                                     panels=json.loads(boxes)))
-    if len(results) != len(pages) or len(metrics["first_detection"]) != 5:
+    expected = {"sample_decode", "sample_detection", "cached_step",
+                "decode_1024", "decode_2048", "decode_4096"}
+    if (len(results) != len(pages) or len(metrics["first_detection"]) != 5
+            or any(len(metrics[name]) != 20 for name in expected)):
         raise ValueError("Incomplete probe output")
     metrics["corpus"] = [r["ms"] for r in results]
     return results, {k: distribution(v) for k, v in metrics.items()}

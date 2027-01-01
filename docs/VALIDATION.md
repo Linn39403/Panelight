@@ -38,7 +38,9 @@ position write requires a loaded texture and valid panel. AI must record AI
 enabled. Lite must run without a model. After launching v0.5.2, the harness
 seeds a preference and a two-panel correction in that profile and selects
 index four. The new reader must clamp it to index one and preserve both files.
-This tests portable archive upgrades and profile compatibility. GUI editing,
+This tests portable archive upgrades and profile compatibility. Linux CI runs the applications in an isolated network namespace with Xvfb and
+libxkbcommon-x11-0. Windows CI adds pinned Mesa software OpenGL drivers only
+to its disposable copies. Distributed archives remain unchanged. GUI editing,
 OS installation prompts and visual appearance require separate checks.
 
 ## Coverage and manual release record
@@ -85,7 +87,7 @@ sample by archive SHA-256. Other indices identify N.png by SHA-256 of
 row-major grayscale bytes. Each page has category, size [width,height],
 direction (ltr or rtl), panels in reading order and dialogue entries
 [zero-based owner index, box]. All boxes are pixel [left,top,right,bottom)
-with exclusive right and bottom. Dialogue may extend outside the frame.
+with exclusive right and bottom. Reference crops include dialogue even when it crosses the drawn frame.
 Keep additional licensed annotations and pages outside Git. Change the
 version when changing semantics. Compare only identical dataset hashes.
 

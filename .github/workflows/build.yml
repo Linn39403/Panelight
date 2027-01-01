@@ -121,8 +121,23 @@ jobs:
         if: (github.head_ref == 'dev' || inputs.native_mac) && (runner.os != 'macOS' || runner.arch == 'ARM64')
         run: |
           cmd=(python3)
-          if [[ "$RUNNER_OS" == Windows ]]; then cmd=(python); fi
-          if [[ "$RUNNER_OS" == Linux ]]; then cmd=(xvfb-run -a python3); fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Hosted Windows has no hardware OpenGL. Only instrument the disposable copies.
+            curl -fsSL --retry 3 -o target/mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.1.3/mesa3d-26.1.3-release-msvc.7z
+            echo '6dd431f4620cea73970b13e3ffa94f721f2a3924306b8a4283c97648cdb6eb9c  target/mesa.7z' | sha256sum -c -
+            7z x target/mesa.7z -otarget/mesa 'x64\opengl32.dll' 'x64\libgallium_wgl.dll'
+            export PANELIGHT_TEST_MESA=1
+            cmd=(python)
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libxkbcommon-x11-0 xvfb xauth libgl1-mesa-dri
+            # Only the namespace setup needs privileges. Drop them before starting X or the reader.
+            cmd=(sudo /usr/bin/unshare --net /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)"
+                 --init-groups --no-new-privs /usr/bin/env "HOME=$HOME" "PATH=$PATH" "USER=$USER"
+                 "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY"
+                 PANELIGHT_OFFLINE_TEST=1 xvfb-run -a python3)
+          fi
           "${cmd[@]}" scripts/check_package.py "${{ matrix.edition }}" target/previous
       - name: Score layouts and time the reader
         if: "!cancelled() && runner.os == 'Linux' && (github.head_ref == 'dev' || inputs.native_mac)"

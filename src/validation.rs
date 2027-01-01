@@ -82,7 +82,9 @@ fn probe() {
         let image = if i == 0 {
             cover.clone()
         } else {
-            image::open(root.join(format!("{i}.png"))).unwrap().to_rgb8()
+            image::open(root.join(format!("{i}.png")))
+                .unwrap()
+                .to_rgb8()
         };
         let start = Instant::now();
         let (panels, fallback) = predict(&image, direction == "rtl");
