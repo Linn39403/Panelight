@@ -6,7 +6,7 @@ import tempfile
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -101,7 +101,7 @@ def storage(browser, url, error):
 
 
 def run(engine, channel, server, tmp):
-    url = f"http://localhost:{server.server_port}/"
+    url = f"http://127.0.0.1:{server.server_port}/"
     book = tmp / "Private-Canary-813.cbz"
     shutil.copyfile("assets/sample/Last Train to Orbit.cbz", book)
     unexpected = []
@@ -112,7 +112,7 @@ def run(engine, channel, server, tmp):
             return
         if (not request.url.startswith(url) or request.method != "GET" or request.post_data_buffer
                 or "Private-Canary" in unquote(request.url + str(request.headers))):
-            unexpected.append(request.method)
+            unexpected.append((request.method, urlsplit(request.url).hostname, request.resource_type))
 
     opts = dict(channel=channel, headless=True)
     profile = tmp / "profile"
@@ -128,12 +128,14 @@ def run(engine, channel, server, tmp):
             page.on("pageerror", lambda e: errors.append(str(e)))
             ready(page, url)
             assert page.evaluate("window.previousBuild")
-            print("Installed", page.evaluate("""async () => {
+            installed = page.evaluate("""async () => {
                 const keys = await caches.keys();
                 const cache = await caches.open(keys[0]);
-                return [location.href, keys, (await cache.keys()).map(r => r.url),
+                return [keys, (await cache.keys()).length,
                         !!await cache.match('./index.html'), !!await cache.match('./')];
-            }"""), flush=True)
+            }""")
+            print("Installed", installed, flush=True)
+            assert all(installed), "Reader cache did not retain the offline entry"
             page.reload()
             page.wait_for_function("document.querySelector('#art img').naturalWidth > 0")
             server.offline = True
