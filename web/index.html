@@ -11,12 +11,12 @@
   <link rel="stylesheet" href="reader.css?v=11">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=5">
-  <link rel="stylesheet" href="editor.css?v=4">
+  <link rel="stylesheet" href="editor.css?v=5">
   <script defer src="sample.js?v=5"></script>
   <script defer src="preview.js?v=6"></script>
-  <script defer src="library.js?v=8"></script>
-  <script defer src="editor.js?v=4"></script>
-  <script defer src="reader.js?v=12"></script>
+  <script defer src="library.js?v=9"></script>
+  <script defer src="editor.js?v=5"></script>
+  <script defer src="reader.js?v=13"></script>
 </head>
 <body>
   <header>
@@ -114,6 +114,12 @@
       <label>Dim <input type="range" id="dimRange" min="0" max="65" value="0"> <span id="dimVal">0%</span></label>
       <label>Warmth <input type="range" id="warmRange" min="0" max="35" value="0"> <span id="warmVal">0%</span></label>
       <button id="resetTint" hidden>Reset tint</button>
+    </div>
+    <h3>Panel edits</h3>
+    <input type="file" hidden id="importEditsFile" accept=".json,application/json">
+    <div style="display:flex;gap:7px;flex-wrap:wrap">
+      <button id="exportEdits">Export edits</button>
+      <button id="importEdits">Import edits</button>
     </div>
     <div id="smallTools"></div>
     <button id="help">Reader shortcuts (?)</button>

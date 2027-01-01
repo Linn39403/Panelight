@@ -37,10 +37,12 @@ pub(crate) fn texture(ctx: &Context, image: &image::RgbImage) -> TextureHandle {
     )
 }
 
+const MAX_PANEL_CACHE: usize = 512;
+
 /// Each book owns its channels. Closing a book disconnects its workers and drops stale results.
 pub struct OpenBook {
     pub len: usize,
-    load: mpsc::Sender<(usize, Resolution)>,
+    load: mpsc::Sender<(usize, Resolution, bool)>,
     pub pages: mpsc::Receiver<(usize, Resolution, Page)>,
     pub loading: bool,
     requests: mpsc::Sender<usize>,
@@ -51,7 +53,7 @@ pub struct OpenBook {
 }
 
 impl OpenBook {
-    pub fn new(book: Book, ctx: Context, ai: bool) -> Self {
+    pub fn new(book: Book, ctx: Context) -> Self {
         let len = book.len();
         let source = Arc::new(book);
         let (load, tasks) = mpsc::channel();
@@ -62,7 +64,8 @@ impl OpenBook {
         let base_limit = detail_limit.min(2048);
         std::thread::spawn(move || {
             let mut reader = worker.reader();
-            for (index, resolution) in tasks {
+            let mut panel_cache: HashMap<(usize, bool), Vec<detect::Rect>> = HashMap::new();
+            for (index, resolution, ai) in tasks {
                 let limit = match resolution {
                     Resolution::Base => base_limit,
                     Resolution::Detail => detail_limit,
@@ -86,10 +89,25 @@ impl OpenBook {
                         display.request_repaint();
                         page.texture = Some(handle);
                         page.can_sharpen = source_edge.min(detail_limit) > base_limit;
-                        page.panels = detect::detect(&image, ai).unwrap_or_else(|error| {
-                            page.error = Some(error);
-                            vec![[0, 0, image.width(), image.height()]]
-                        });
+                        if let Some(cached) = panel_cache.get(&(index, ai)) {
+                            page.panels = cached.clone();
+                        } else {
+                            match detect::detect(&image, ai) {
+                                Ok(panels) => {
+                                    if panel_cache.len() >= MAX_PANEL_CACHE
+                                        && let Some(&evict) = panel_cache.keys().next()
+                                    {
+                                        panel_cache.remove(&evict);
+                                    }
+                                    panel_cache.insert((index, ai), panels.clone());
+                                    page.panels = panels;
+                                }
+                                Err(error) => {
+                                    page.error = Some(error);
+                                    page.panels = vec![[0, 0, image.width(), image.height()]];
+                                }
+                            }
+                        }
                     }
                     Err(e) => page.error = Some(format!("Cannot read page {}. {e}", index + 1)),
                 }
@@ -126,9 +144,9 @@ impl OpenBook {
         }
     }
 
-    pub fn request(&mut self, index: usize, resolution: Resolution) {
+    pub fn request(&mut self, index: usize, resolution: Resolution, ai: bool) {
         if !self.loading && index < self.len {
-            self.loading = self.load.send((index, resolution)).is_ok();
+            self.loading = self.load.send((index, resolution, ai)).is_ok();
         }
     }
 

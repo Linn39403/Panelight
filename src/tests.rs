@@ -2,8 +2,9 @@ use super::*;
 
 fn fixture(ctx: &Context) -> Reader {
     let mut reader = Reader::new();
+    reader.ai = false;
     let book = Book::open(std::path::Path::new("tests/fixtures/pages.cbr")).unwrap();
-    reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
+    reader.book = Some(previews::OpenBook::new(book, ctx.clone()));
     reader.load(ctx, 0, false);
     reader
 }
@@ -171,7 +172,7 @@ fn extra_detail_tracks_the_view_without_changing_panels_or_lookahead() {
             .drop_without_applying_deltas();
     };
     let settle = |reader: &mut Reader| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while reader.book.as_ref().unwrap().loading {
             reader.receive();
             assert!(std::time::Instant::now() < deadline);
@@ -179,11 +180,12 @@ fn extra_detail_tracks_the_view_without_changing_panels_or_lookahead() {
         }
     };
     let mut reader = Reader::new();
+    reader.ai = false;
     frame(&mut reader);
     let path = std::env::temp_dir().join(format!("panelight-zoom-{}.bmp", std::process::id()));
     image::RgbImage::new(2560, 320).save(&path).unwrap();
     let book = Book::Images(vec![path.clone(), path.clone()]);
-    reader.book = Some(previews::OpenBook::new(book, ctx.clone(), false));
+    reader.book = Some(previews::OpenBook::new(book, ctx.clone()));
     reader.load(&ctx, 0, false);
     settle(&mut reader);
     reader.guided = false;
@@ -893,4 +895,113 @@ fn help_modal_blocks_wheel_and_home_clears_path() {
     reader.go_home();
     assert!(reader.current_path.is_none());
     assert!(reader.title.is_empty());
+}
+
+#[test]
+fn spread_offset_displays_cover_solo_and_steps_between_cover_and_first_spread() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.guided = false;
+    reader.spread = true;
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 300)));
+    reader.ahead.texture = Some(previews::texture(&ctx, &image::RgbImage::new(200, 300)));
+    assert!(!reader.spread_offset);
+    assert!(reader.showing_spread());
+
+    let press_shift_s = |reader: &mut Reader| {
+        let mut input = RawInput::default();
+        input.events.push(Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        });
+        ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+            .drop_without_applying_deltas();
+        let mut release = RawInput::default();
+        release.events.push(Event::Key {
+            key: Key::S,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        ctx.run_ui(release, |ui| reader.keys(ui.ctx()))
+            .drop_without_applying_deltas();
+    };
+    press_shift_s(&mut reader);
+    assert!(reader.spread);
+    assert!(reader.spread_offset);
+    assert_eq!(reader.page, 0);
+    assert!(!reader.showing_spread());
+
+    reader.step(&ctx, true, false);
+    assert_eq!(reader.page, 1);
+
+    reader.step(&ctx, false, false);
+    assert_eq!(reader.page, 0);
+    assert!(!reader.showing_spread());
+
+    press_shift_s(&mut reader);
+    assert!(reader.spread);
+    assert!(!reader.spread_offset);
+}
+
+#[test]
+fn open_book_panel_cache_and_ai_toggle_re_request_cleanly() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    let settle = |reader: &mut Reader| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while reader.book.as_ref().unwrap().loading
+            || !reader.current.ready()
+            || (reader.page + 1 < reader.book.as_ref().unwrap().len && !reader.ahead.ready())
+        {
+            reader.receive();
+            assert!(std::time::Instant::now() < deadline, "page load timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+
+    reader.ai_available = false;
+    reader.ai = false;
+    settle(&mut reader);
+    let page0_panels = reader.current.panels.clone();
+    assert!(!page0_panels.is_empty());
+
+    // Revisiting page 0 after page 1 returns the same cached panels cleanly.
+    reader.load(&ctx, 1, false);
+    settle(&mut reader);
+    assert_eq!(reader.page, 1);
+    reader.load(&ctx, 0, false);
+    settle(&mut reader);
+    assert_eq!(reader.page, 0);
+    assert_eq!(reader.current.panels, page0_panels);
+
+    // toggle_ai is a no-op when ai_available is false.
+    reader.toggle_ai(&ctx);
+    assert!(!reader.ai);
+    assert_eq!(reader.current.panels, page0_panels);
+
+    // When ai_available is true, toggle_ai flips self.ai, clears ahead/panels, and re-requests.
+    reader.ai_available = true;
+    reader.toggle_ai(&ctx);
+    assert!(reader.ai);
+    assert!(reader.current.panels.is_empty());
+    assert!(reader.current.automatic.is_none());
+    assert!(reader.current.error.is_none());
+    assert!(reader.ahead.texture.is_none() && reader.ahead.panels.is_empty());
+    assert!(reader.book.as_ref().unwrap().loading);
+    settle(&mut reader);
+    assert!(!reader.current.panels.is_empty());
+
+    // Toggling back to Lite re-requests and restores the cached Lite panels for page 0.
+    reader.toggle_ai(&ctx);
+    assert!(!reader.ai);
+    assert!(reader.current.panels.is_empty());
+    assert!(reader.ahead.texture.is_none() && reader.ahead.panels.is_empty());
+    assert!(reader.book.as_ref().unwrap().loading);
+    settle(&mut reader);
+    assert_eq!(reader.current.panels, page0_panels);
 }

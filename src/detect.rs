@@ -124,7 +124,11 @@ fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rec
     panels.dedup_by(|right, left| {
         let [l, t, a, b] = *left;
         let [z, y, r, v] = *right;
-        if a >= z || t.abs_diff(y).max(b.abs_diff(v)) > (b - t).min(v - y) / 10 {
+        if l >= z
+            || a >= r
+            || a > z + (a - l).min(r - z) / 8
+            || t.abs_diff(y).max(b.abs_diff(v)) > (b - t).min(v - y) / 10
+        {
             return false;
         }
         let row = [
@@ -159,13 +163,27 @@ fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rec
 // Look for repeated lines of ink across a narrow seam, separated by
 // white space that continues well into both frames inside a balloon.
 #[cfg(feature = "ai")]
-fn shared_balloon(gray: &GrayImage, [l, t, r, b]: Rect, a: u32, z: u32) -> bool {
-    let side = (a - l).min(r - z);
-    let gap = z - a;
-    if side < 24 || b - t < 32 || gap < 2 || gap > side / 4 {
+fn shared_balloon(gray: &GrayImage, [l, t, r, b]: Rect, sa: u32, sz: u32) -> bool {
+    let (lo, hi) = if sa.saturating_add(2) <= sz {
+        (sa, sz)
+    } else {
+        let mid = sa.midpoint(sz);
+        let lo = mid.saturating_sub(1).max(l.saturating_add(1));
+        let hi = lo.saturating_add(3).min(r.saturating_sub(1));
+        (lo, hi)
+    };
+    let side = lo.saturating_sub(l).min(r.saturating_sub(hi));
+    let gap = hi.saturating_sub(lo);
+    if side < 24 || b.saturating_sub(t) < 32 || gap < 2 || gap > side / 4 {
         return false;
     }
-    let wing = side / 7;
+    let pad = (side / 28).clamp(3, 8);
+    let reach = (side / 12).clamp(6, 20);
+    let left_pad = lo.saturating_sub(pad).max(l);
+    let right_pad = (hi + pad).min(r);
+    let left_reach = lo.saturating_sub(reach).max(l);
+    let right_reach = (hi + reach).min(r);
+    let reach_span = right_reach - left_reach;
     let mut lines = 0;
     let mut print = 0;
     let mut last = t;
@@ -175,29 +193,29 @@ fn shared_balloon(gray: &GrayImage, [l, t, r, b]: Rect, a: u32, z: u32) -> bool 
         }
         let ink = |x| gray.get_pixel(x, y)[0] < 160;
         let paper = |x| gray.get_pixel(x, y)[0] >= 210;
-        if (a..z).any(ink) {
-            let count = (a - wing..z + wing).filter(|&x| ink(x)).count() as u32;
-            if count * 10 >= gap + wing * 2
-                && count * 3 < (gap + wing * 2) * 2
-                && (a - wing..a).any(ink)
-                && (z..z + wing).any(ink)
+        if (lo..hi).any(ink) {
+            let count = (left_reach..right_reach).filter(|&x| ink(x)).count() as u32;
+            if count * 10 >= reach_span
+                && count * 3 < reach_span * 2
+                && (left_reach..lo).any(ink)
+                && (hi..right_reach).any(ink)
             {
                 print += 1;
                 last = y;
             }
             continue;
         }
-        if print < 2 || !(a - wing..z + wing).all(paper) {
+        if print < 2 || !(left_pad..right_pad).all(paper) {
             continue;
         }
         // Require artwork on both sides. A blank page margin isn't a balloon.
-        let Some(x) = (l..a - wing).rev().find(|&x| !paper(x)) else {
+        let Some(x) = (l..left_pad).rev().find(|&x| !paper(x)) else {
             continue;
         };
-        let Some(u) = (z + wing..r).find(|&x| !paper(x)) else {
+        let Some(u) = (right_pad..r).find(|&x| !paper(x)) else {
             continue;
         };
-        if (a - x) * 4 > (a - l) * 3 || (u - z) * 4 > (r - z) * 3 {
+        if (lo - x) * 4 > (lo - l) * 3 || (u - hi) * 4 > (r - hi) * 3 {
             continue;
         }
         lines += 1;
@@ -806,6 +824,42 @@ mod tests {
         assert_eq!(panels[..3], [expected[2], expected[1], expected[0]]);
         order(&mut panels, false);
         assert_eq!(panels, expected);
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn touching_and_overlapping_boxes_merge_across_narrow_flanked_balloon() {
+        let frames = [[20, 40, 200, 360], [220, 40, 440, 360], [460, 40, 640, 360]];
+        let page = GrayImage::from_fn(660, 400, |x, y| {
+            // Narrow black-outlined speech balloon bridging the gutter between panels 0 and 1.
+            let bridge = (192..228).contains(&x) && (110..190).contains(&y);
+            // Adjacent balloon whose right outline sits inside the old wide `wing`.
+            let flank = (150..186).contains(&x) && (100..200).contains(&y);
+            let ink = if bridge {
+                let border = x == 192 || x == 227 || y == 110 || y == 189;
+                let text = (197..223).contains(&x)
+                    && (120..176).contains(&y)
+                    && (y - 120) % 12 < 6
+                    && (x + y) % 5 < 2;
+                border || text
+            } else if flank {
+                x == 150 || x == 185 || y == 100 || y == 199
+            } else {
+                frames
+                    .iter()
+                    .any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y))
+            };
+            image::Luma([if ink { 20 } else { 255 }])
+        });
+        let size = (1320, 800);
+        let expected = detect_gray(&page, size);
+        assert_eq!(expected, [[40, 80, 880, 720], [920, 80, 1280, 720]]);
+
+        // Test both touching (a == z) and slightly overlapping (a > z) AI predictions.
+        for (a, z) in [(420, 420), (432, 408)] {
+            let model = vec![[40, 80, a, 720], [z, 80, 880, 720], [920, 80, 1280, 720]];
+            assert_eq!(finish_model(&page, size, model), expected);
+        }
     }
 
     #[cfg(feature = "ai")]

@@ -426,10 +426,39 @@ function settings() {
 for (const button of document.querySelectorAll("[data-close]")) {
   button.onclick = () => button.closest("dialog").close();
 }
+function exportEdits() {
+  const json = library.exportEditsJson();
+  el("settingsDialog").close();
+  if (!json) return notice("No panel edits saved for this comic.");
+  const base = (book ? book.name : "last-train-to-orbit")
+    .replace(/\.(cbz|zip|cbr|rar|cb7|7z|cbt|tar|epub|pdf)$/i, "")
+    .replace(/[\\/:*?"<>|]+/g, "_") || "panelight";
+  const url = URL.createObjectURL(new Blob([json], {type:"application/json"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = base + ".panelight.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+el("importEditsFile").onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  el("settingsDialog").close();
+  if (file.size > 512 * 1024) return notice("Panel edits file exceeds 512 KiB.");
+  file.text().then(text => {
+    const count = library.importEditsJson(text);
+    restoreView({});
+    notice(count ? "Imported panel edits for " + count + (count === 1 ? " page." : " pages.") : "Cleared saved panel edits.");
+  }).catch(err => notice(err?.message || "Could not import panel edits."));
+};
 const actions = {
   home:()=>modal(library.home), sidebarToggle:toggleSidebar, open:()=>el("file").click(), openFolder:()=>el("folder").click(),
   guided:()=>select(index), full:()=>select(index,true), focus:focusMode, exit:focusMode,
   direction:changeDirection, settings:()=>modal(settings),
+  exportEdits, importEdits:()=>el("importEditsFile").click(),
   help:()=>{el("settingsDialog").close(); el("helpDialog").showModal();},
   panelTab:()=>sidebar(false), pageTab:()=>sidebar(true),
   bookmark:library.toggleBookmark, bookmarks:()=>modal(library.bookmarks),

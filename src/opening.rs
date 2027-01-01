@@ -70,8 +70,8 @@ impl Prepared {
         position.page = position.page.min(book.len() - 1);
 
         // Wait here, never in the UI. Full-page readers can start before detection.
-        let mut book = previews::OpenBook::new(book, ctx, ai);
-        book.request(position.page, Resolution::Base);
+        let mut book = previews::OpenBook::new(book, ctx);
+        book.request(position.page, Resolution::Base, ai);
         let first = loop {
             let (_, _, page) = book.pages.recv().map_err(|_| "Page loader stopped")?;
             // Retain the one-job limit until an already-started detector is done.

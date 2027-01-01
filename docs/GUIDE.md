@@ -2,10 +2,10 @@
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
-To check your edition and version, open the settings gear and look at the bottom. The desktop app also shows the version next to the edition on Home.
+To check your edition and version, open the top-right **…** menu on desktop (or the settings gear on the web) and look at the bottom. The desktop app also shows the version next to the edition on Home.
 
 - **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
-- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts.
+- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts. When the model is available, click the **AI**/**LITE** badge in the toolbar (or use the top-right **…** menu) to switch between AI and Lite detection while reading.
 
 ## Try it
 
@@ -13,19 +13,19 @@ To check your edition and version, open the settings gear and look at the bottom
 
 Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The settings gear holds extra controls on small screens. Some browsers reserve shortcuts.
 
-**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves.
+**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Open **Settings** to export or import panel edits as desktop-compatible JSON (`.panelight.json`).
 
 ## Desktop app
 
 Extract the entire archive. On Linux, run `./panelight` from the extracted folder. On Windows, open `panelight.exe`. Keep the assets directory beside the executable on both platforms. Linux is the primary desktop. The experimental Windows build is unsigned.
 
-On Apple Silicon, open **Panelight Lite.app** or **Panelight AI.app**. Both experimental Mac apps include their assets. An ad hoc signature protects bundle integrity but does not verify the publisher. macOS may block downloads without Apple notarization. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) or [build from source](#source-builds).
+On Apple Silicon, open **Panelight Lite.app** or **Panelight AI.app**. Both experimental Mac apps include their assets and register **Open With** viewer associations for comic archives (CBZ, CBR, CB7, CBT), EPUB, PDF, archives (ZIP, RAR, 7z, TAR), and images (PNG, JPEG, JFIF, WebP, GIF, BMP). An ad hoc signature protects bundle integrity but does not verify the publisher. macOS may block downloads without Apple notarization. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) or [build from source](#source-builds).
 
 [Guided reading](screenshots/reader.png) · [Panel editor](screenshots/editor.png) · [Full-page peek](screenshots/peek.png) · [Magnifier](screenshots/magnifier.png)
 
 On Linux, run `./desktop.sh install` from an extracted package to add that edition to **Open With** for the current user. This uses GNU `env` and leaves your chosen default apps in place. Keep the package folder or rerun the command after moving it. Use `./desktop.sh uninstall` to remove the launcher.
 
-Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, image-based EPUB, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). Panelight reads EPUB images in filename order. A folder opens its direct image files in natural order.
+Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, image-based EPUB, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). Panelight reads EPUB images in OPF `<spine>` reading order when present, falling back to filename order. A folder opens its direct image files in natural order.
 
 Run `./panelight` without a filename to see Home. Choose **Read sample** on the welcome screen or beside **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume.
 
@@ -41,7 +41,7 @@ Detail can take a moment to appear while the next page is being prepared. The li
 
 ## Controls
 
-Use the back arrow to return Home and the button beside it to show or hide the sidebar. The three dots beside the gear open **More actions**, including file and folder selection, import, export and keyboard shortcuts. Press **?** for the shortcut list. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
+Use the back arrow to return Home and the button beside it to show or hide the sidebar. The single **…** button at top right opens **Menu & settings** (on both Home and the reader), including file and folder selection, panel editor, bookmarks, AI/Lite toggle, import/export, reading background, reading comfort (Dim and Warmth), keyboard shortcuts, and the edition/version. Press **?** for the shortcut list. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
 
 | Action | Control |
 | --- | --- |
@@ -60,7 +60,7 @@ Use the back arrow to return Home and the button beside it to show or hide the s
 | Correct individual panels | Press E or click Edit panels. Use Merge with next to fix a mistaken split. |
 | Find the next volume | On the last panel or final full page of an archive or PDF, press N or click Next volume. Check the suggested filename. Press Enter to open or Escape to cancel. |
 | Switch guided and full-page views | G, or double-click a panel |
-| Toggle two-page spread | S or click Spread in full-page view. Uses the prepared next page and respects reading direction. |
+| Toggle two-page spread | S or click Spread in full-page view. Uses the prepared next page and respects reading direction. Press Shift+S or click Cover to show the first page alone and shift spread pairing. |
 | Toggle vertical scrolling | V or click Scroll in full-page view. |
 | Return to full page | Escape |
 | Skip to the next or previous page | Page Down or Page Up |
@@ -71,7 +71,8 @@ Use the back arrow to return Home and the button beside it to show or hide the s
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |
 | Open a file or folder | Ctrl+O or Ctrl+Shift+O |
-| Set the reading background | Use the top-right gear to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
+| Set the reading background | Open the top-right **…** menu (or the gear on the web) to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
+| Switch AI / Lite detection | Click the AI/LITE badge or use the **…** menu (AI edition only, when model weights are present). |
 | Toggle fullscreen | F11 |
 
 Reopen the same comic to resume its page, panel, view mode and reading direction. Both editions share local progress in `$XDG_STATE_HOME/panelight/positions` (normally `~/.local/state/panelight/positions`). Each file or folder gets a small record keyed by its full path. Moving or renaming it starts a new record. If the detectors find different panels, the reader uses the saved panel number up to the last available panel.
@@ -80,7 +81,7 @@ Bookmarks are shared between Lite and AI. They store page and panel numbers, rea
 
 The two editions share the full local paths of the last 12 comics in `$XDG_STATE_HOME/panelight/recent` (normally `~/.local/state/panelight/recent`). The home screen loads visible first-page covers one at a time in the background. Covers stay in memory only while the screen is open.
 
-The gear changes the background around the comic. Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
+The **…** menu changes the background around the comic and reading comfort (Dim and Warmth). Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
 
 On Windows, new installs use `%LOCALAPPDATA%\panelight` for reading history and `%APPDATA%\panelight` for settings. If an older home folder exists and the corresponding AppData folder does not, Panelight keeps using the old location. Absolute XDG paths take precedence.
 
@@ -88,11 +89,11 @@ Panel changes are instant, with no animated pan or zoom. If a crop misses dialog
 
 ## Correcting panels
 
-Select a panel on the page. Choose a horizontal or vertical split and click where the cut should fall. **Earlier** and **Later** change the reading order. **Merge with next** draws one rectangle around the selected panel and its successor. Click repeatedly where panels overlap to select each one.
+Select a panel on the page and drag its corners or edges to resize it. Choose a horizontal or vertical split and click where the cut should fall. Use **Add panel** and drag on the page to draw a new rectangle, or **Delete panel** (Delete/Backspace) to remove the selected panel when more than one exists. **Earlier** and **Later** change the reading order. **Merge with next** draws one rectangle around the selected panel and its successor. Use **Undo** (Ctrl/Cmd+Z) and **Redo** (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y) to step through draft changes. Click repeatedly where panels overlap to select each one.
 
 **Save** applies your changes. **Cancel** or Escape discards the draft. To remove a correction, choose **Reset to automatic** and save. Manual order takes priority over automatic reading direction. Both editions share the corrections locally. The original comic stays untouched.
 
-Panelight saves edited rectangles in `layouts` under the same state folder as bookmarks, with a 64 KiB limit per comic. Custom rectangles apply only when the decoded page dimensions match the saved layout.
+Panelight saves edited rectangles in `layouts` under the same state folder as bookmarks, with a 64 KiB limit per comic. Custom rectangles scale proportionally across resolutions with matching aspect ratios. On the web, use **Export edits** and **Import edits** in **Settings** to move edits as desktop-compatible `.panelight.json` files.
 
 ## Next volume
 
@@ -162,7 +163,7 @@ Serve `dist/web` over HTTP to test locally. The sample skips the WebAssembly dow
 
 An opening worker indexes the file or folder, reads progress and bookmarks, and waits for the first readable view. Its result replaces the current reader only if it still matches the latest selection. The worker exits after the handoff.
 
-A worker decodes the current page and publishes its texture before running panel detection, so full-page mode can display it straight away. Once detection finishes, the worker prepares the next page in the same way. Turning forward reuses its texture and panel rectangles. A jump takes priority once the active job completes. The reader keeps at most two full page slots and accepts updates only for the current book and those two page numbers. Fast scrolling, jumping beyond the prepared page, or going backwards may still require waiting for detection.
+A worker decodes the current page and publishes its texture before running panel detection, so full-page mode can display it straight away. It caches detected panel boxes per page and detector mode in memory for the current book (up to 512 entries), so revisiting a page or toggling between AI and Lite can skip re-running detection. Once detection finishes, the worker prepares the next page in the same way. Turning forward reuses its texture and panel rectangles. A jump takes priority once the active job completes. The reader keeps at most two full page slots and accepts updates only for the current book and those two page numbers. Fast scrolling, jumping beyond the prepared page, or going backwards may still require waiting for detection.
 
 The sidebar and horizontal preview share a separate worker. It loads one thumbnail at a time on demand, prioritizes the center of the strip and skips panel detection. Each view retains its last visible range and up to four nearby thumbnails on each side.
 

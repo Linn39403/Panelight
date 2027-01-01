@@ -44,17 +44,74 @@ const library = (() => {
     lastSaved = signature;
   }
 
+  const isPlainObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  const insideBox = (box, w, h, strictInt = false) =>
+    Array.isArray(box) && box.length === 4 &&
+    box.every(strictInt ? Number.isSafeInteger : Number.isFinite) &&
+    box[0] >= 0 && box[1] >= 0 && box[2] <= w && box[3] <= h &&
+    box[0] < box[2] && box[1] < box[3];
   function getEdits(n) {
     const edit = read(path("edit." + n));
-    if (edit?.width !== page[2] || edit.height !== page[3] || !Array.isArray(edit.boxes)) return null;
-    const inside = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) &&
-      box[0] >= 0 && box[1] >= 0 && box[2] <= page[2] && box[3] <= page[3] &&
-      box[0] < box[2] && box[1] < box[3];
-    return edit.boxes.length && edit.boxes.every(inside) ? edit.boxes : null;
+    const sw = edit?.width, sh = edit?.height, tw = page[2], th = page[3];
+    if (!Number.isFinite(sw) || !Number.isFinite(sh) || sw <= 0 || sh <= 0 ||
+        !Array.isArray(edit.boxes) || !edit.boxes.length ||
+        !edit.boxes.every(box => insideBox(box, sw, sh))) return null;
+    if (sw === tw && sh === th) return edit.boxes;
+    if (Math.abs(sw * th - tw * sh) > (Math.max(sw, tw) + Math.max(sh, th)) * 2) return null;
+    const scale = (v, from, to) => Math.min(to, Math.floor((v * to + Math.floor(from / 2)) / from));
+    const scaled = edit.boxes.map(([l, t, r, b]) => [
+      scale(l, sw, tw), scale(t, sh, th), scale(r, sw, tw), scale(b, sh, th)
+    ]);
+    return scaled.every(box => insideBox(box, tw, th)) ? scaled : null;
   }
   function saveEdits(n, boxes) {
     write(path("edit." + n), boxes && {width:page[2], height:page[3], boxes});
     return true;
+  }
+  function exportEditsJson() {
+    const entries = [];
+    for (let n = 1; n <= total; n++) {
+      const edit = read(path("edit." + n));
+      if (!isPlainObj(edit) || !Number.isSafeInteger(edit.width) || edit.width <= 0 ||
+          !Number.isSafeInteger(edit.height) || edit.height <= 0 ||
+          !Array.isArray(edit.boxes) || !edit.boxes.length ||
+          !edit.boxes.every(box => insideBox(box, edit.width, edit.height, true))) continue;
+      const list = edit.boxes.map(box => "[" + box.join(", ") + "]").join(", ");
+      entries.push(`    "${n - 1}": {"size": [${edit.width}, ${edit.height}], "panels": [${list}]}`);
+    }
+    if (!entries.length) return null;
+    return "{\n  \"pages\": {\n" + entries.join(",\n") + "\n  }\n}\n";
+  }
+  function importEditsJson(text) {
+    let root;
+    try { root = JSON.parse(text); }
+    catch { throw new Error("Panel edits file is not valid JSON."); }
+    if (!isPlainObj(root) || !isPlainObj(root.pages)) {
+      throw new Error("Panel edits JSON must contain a \"pages\" object.");
+    }
+    const parsed = [];
+    for (const [key, entry] of Object.entries(root.pages)) {
+      if (!/^(0|[1-9]\d*)$/.test(key)) throw new Error("Invalid page key in panel edits JSON: " + key);
+      const pageIdx = Number(key);
+      if (!Number.isSafeInteger(pageIdx) || !Number.isSafeInteger(pageIdx + 1)) {
+        throw new Error("Page index out of range in panel edits JSON: " + key);
+      }
+      if (!isPlainObj(entry)) throw new Error("Invalid entry for page " + key + ".");
+      const size = entry.size;
+      if (!Array.isArray(size) || size.length !== 2 ||
+          !Number.isSafeInteger(size[0]) || size[0] <= 0 ||
+          !Number.isSafeInteger(size[1]) || size[1] <= 0) {
+        throw new Error("Invalid size for page " + key + ".");
+      }
+      if (!Array.isArray(entry.panels) || !entry.panels.length ||
+          !entry.panels.every(box => insideBox(box, size[0], size[1], true))) {
+        throw new Error("Invalid panels for page " + key + ".");
+      }
+      parsed.push([pageIdx + 1, {width: size[0], height: size[1], boxes: entry.panels.map(b => b.slice())}]);
+    }
+    for (let n = 1; n <= total; n++) write(path("edit." + n), null);
+    for (const [n, edit] of parsed) write(path("edit." + n), edit);
+    return parsed.length;
   }
 
   function marks() {
@@ -185,5 +242,5 @@ const library = (() => {
     }
     add(box, "p", "Covers stay in this tab. Removing a cover keeps your reading position, bookmarks and edits.");
   }
-  return {home, toggleBookmark, bookmarks, save, render, restore, key, opened, getEdits, saveEdits};
+  return {home, toggleBookmark, bookmarks, save, render, restore, key, opened, getEdits, saveEdits, exportEditsJson, importEditsJson};
 })();

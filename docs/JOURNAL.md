@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed AI shared-balloon merging to also handle touching or slightly overlapping model boxes and narrow speech balloons flanked by adjacent balloon outlines.
+- Combined the desktop Settings gear into the single top-right `…` (**Menu & settings**) button on both Home and the reader, holding file/reader actions, reading background, reading comfort (Dim/Warmth), Shortcuts (`?`), and the edition/version (the web reader keeps its single gear button).
+- Added panel editor drag-resize handles, Add/Delete panel, and Undo/Redo (Ctrl/Cmd+Z, Shift+Z/Y) on desktop and web; desktop Spread cover offset (Shift+S / Cover), live AI/Lite detector toggle in the AI edition, and a per-book panel-box session cache; macOS Open With document associations in `Info.plist`; and web JSON edit export/import with proportional resolution scaling.
 - Fixed CBZ panel export and edit import to scale saved custom panel layouts across resolutions (including pages above 2048 px and PDFs), hardened JSON edit import, and added `.jfif`/`.apng` desktop support.
 - Improved EPUB reading order using the OPF `<spine>` and `page-progression-direction="rtl"`, decoded XML entities in `ComicInfo.xml` across ZIP/RAR/7z/TAR, and used `ComicInfo.xml` titles on desktop Home.
 - Fixed desktop spread stepping around landscape pages, RTL spread double-click targeting, continuous vertical scroll wheel/page handoff, RTL footer scrubber and drag history, modal input gating (`?`), settings startup rewrite, and hidden thumbnail cache eviction.
