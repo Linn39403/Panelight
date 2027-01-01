@@ -142,6 +142,32 @@ impl Reader {
             Action::ExportPanels(format) => {
                 if let Some(mut config) = self.pending_export.take() {
                     config.format = format;
+                    if format.is_archive() && config.approved.is_none() && path.exists() {
+                        let Some(src) = &self.current_path else {
+                            return;
+                        };
+                        match export::replacement(src, &path) {
+                            Ok(handle) => config.approved = Some(handle),
+                            Err(e) => {
+                                self.error = Some(e);
+                                return;
+                            }
+                        }
+                        let prompt = rfd::AsyncMessageDialog::new()
+                            .set_parent(frame)
+                            .set_title("Replace existing archive?")
+                            .set_description(path.display().to_string())
+                            .set_buttons(rfd::MessageButtons::OkCancel);
+                        self.pending_export = Some(config);
+                        self.dialog = Some(Dialog {
+                            action,
+                            selection: Some(Box::pin(async move {
+                                (prompt.show().await == rfd::MessageDialogResult::Ok)
+                                    .then_some(path)
+                            })),
+                        });
+                        return;
+                    }
                     self.start_export(ctx, path, config);
                 }
             }

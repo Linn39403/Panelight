@@ -98,7 +98,7 @@ Panelight saves edited rectangles in `layouts` under the same state folder as bo
 
 ## Exporting panels
 
-On desktop, open **… → Export & import → Export panels…** to export cropped panels for e-readers or archiving. Choose **All**, **Current**, or **Custom** page ranges (such as `1-20, 42`), an output format (**CBZ**, **CBT**, or a **Folder** of images), and an image encoding (**JPEG 85%**, **JPEG 90%**, **JPEG 95%**, or lossless **PNG**). Use **Cancel** on the progress toast to stop an export in progress; incomplete archive files are removed automatically.
+On desktop, open **… → Export & import → Export panels…** to export cropped panels for e-readers or archiving. Choose **All**, **Current**, or **Custom** page ranges (such as `1-20, 42`), an output format (**CBZ**, **CBT**, or a **Folder** of images), and an image encoding (**JPEG 85%**, **JPEG 90%**, **JPEG 95%**, or lossless **PNG**). Use **Cancel** on the progress toast to stop an export. Panelight checks the completed archive before replacing an existing file. Confirm replacement only for an archive you want to overwrite. Choose a different name from the source comic. Folder exports keep images already written and stop at a name collision.
 
 ## Next volume
 

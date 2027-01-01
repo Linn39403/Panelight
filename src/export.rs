@@ -95,26 +95,6 @@ enum Sink {
 }
 
 impl Sink {
-    fn open(format: ExportFormat, out: &Path) -> Result<Self, String> {
-        match format {
-            ExportFormat::Cbz => {
-                let file = File::create(out).map_err(|e| e.to_string())?;
-                let options = SimpleFileOptions::default()
-                    .compression_method(zip::CompressionMethod::Stored)
-                    .large_file(false);
-                Ok(Self::Zip(Box::new(ZipWriter::new(file)), options))
-            }
-            ExportFormat::Cbt => {
-                let file = File::create(out).map_err(|e| e.to_string())?;
-                Ok(Self::Tar(Box::new(tar::Builder::new(file))))
-            }
-            ExportFormat::Folder => {
-                fs::create_dir_all(out).map_err(|e| e.to_string())?;
-                Ok(Self::Folder(out.to_owned()))
-            }
-        }
-    }
-
     fn write_entry(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         match self {
             Self::Zip(zip, options) => {
@@ -157,6 +137,75 @@ impl Sink {
     }
 }
 
+// Keep the approved file open so a different file at the same path does
+// not inherit the user's confirmation while a long export is running.
+pub fn replacement(src: &Path, out: &Path) -> Result<same_file::Handle, String> {
+    let metadata = fs::symlink_metadata(out).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("Choose a regular file, not a directory or symbolic link.".into());
+    }
+    let target = same_file::Handle::from_path(out).map_err(|e| e.to_string())?;
+    if !src.is_dir() && target == same_file::Handle::from_path(src).map_err(|e| e.to_string())? {
+        return Err("Cannot replace the open comic. Choose another file.".into());
+    }
+    Ok(target)
+}
+
+fn write_output(
+    format: ExportFormat,
+    out: &Path,
+    approved: Option<same_file::Handle>,
+    cancel: Option<&AtomicBool>,
+    write: impl FnOnce(&mut Sink) -> Result<usize, String>,
+) -> Result<usize, String> {
+    let suffix = match format {
+        ExportFormat::Folder => {
+            fs::create_dir_all(out).map_err(|e| e.to_string())?;
+            return write(&mut Sink::Folder(out.to_owned()))
+                .map_err(|e| format!("{e}. Already exported images remain in the folder."));
+        }
+        ExportFormat::Cbz => ".cbz",
+        ExportFormat::Cbt => ".cbt",
+    };
+    let dir = out.parent().unwrap_or(Path::new("."));
+    let staged = tempfile::Builder::new()
+        .prefix(".panelight-")
+        .suffix(suffix)
+        .tempfile_in(dir)
+        .map_err(|e| format!("Cannot stage archive in {}: {e}", dir.display()))?;
+    let file = staged.reopen().map_err(|e| e.to_string())?;
+    let mut sink = if format == ExportFormat::Cbz {
+        let options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .large_file(false);
+        Sink::Zip(Box::new(ZipWriter::new(file)), options)
+    } else {
+        Sink::Tar(Box::new(tar::Builder::new(file)))
+    };
+    let count = write(&mut sink)?;
+    sink.finish()?;
+    staged.as_file().sync_all().map_err(|e| e.to_string())?;
+    if count == 0 || Book::open(staged.path())?.len() != count {
+        return Err("Exported archive failed panel count verification.".into());
+    }
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err("Export cancelled".into());
+    }
+    if let Some(original) = approved {
+        let current = same_file::Handle::from_path(out).map_err(|e| e.to_string())?;
+        if current != original || out.is_symlink() {
+            return Err("Destination changed during export. Choose the file again.".into());
+        }
+        drop(current);
+        drop(original);
+        staged.persist(out)
+    } else {
+        staged.persist_noclobber(out)
+    }
+    .map_err(|e| format!("Cannot save {}: {}", out.display(), e.error))?;
+    Ok(count)
+}
+
 /// Exports the requested 0-based `pages` as cropped panel images in CBZ, CBT, or a folder.
 /// Partial archive files are deleted on error or cancellation.
 #[allow(clippy::too_many_arguments)]
@@ -169,11 +218,11 @@ pub fn export_panels(
     format: ExportFormat,
     encoding: ImageEncoding,
     out: &Path,
+    approved: Option<same_file::Handle>,
     done_pages: Option<&AtomicUsize>,
     cancel: Option<&AtomicBool>,
 ) -> Result<usize, String> {
-    let mut sink = Sink::open(format, out)?;
-    let result = (|| -> Result<usize, String> {
+    write_output(format, out, approved, cancel, |sink| {
         let mut reader = book.reader();
         let mut count = 0usize;
         for (idx, &page_idx) in pages.iter().enumerate() {
@@ -231,25 +280,7 @@ pub fn export_panels(
             return Err("Export cancelled".into());
         }
         Ok(count)
-    })();
-    match result {
-        Ok(count) => {
-            if let Err(err) = sink.finish() {
-                if format.is_archive() {
-                    let _ = fs::remove_file(out);
-                }
-                return Err(err);
-            }
-            Ok(count)
-        }
-        Err(err) => {
-            drop(sink);
-            if format.is_archive() {
-                let _ = fs::remove_file(out);
-            }
-            Err(err)
-        }
-    }
+    })
 }
 
 /// Exports every detected (or manually edited) panel as a JPEG inside a standard CBZ archive.
@@ -273,6 +304,7 @@ pub fn panels_to_cbz(
         ExportFormat::Cbz,
         ImageEncoding::Jpeg(90),
         out,
+        None,
         done_pages,
         None,
     )
@@ -292,6 +324,86 @@ mod tests {
             "panelight-export-{name}-{}-{nanos}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn reject_source_and_aliases_before_export() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["source.cbz", "source.cbt"] {
+            let src = dir.path().join(name);
+            fs::write(&src, b"original").unwrap();
+            let alias = src.with_extension("link");
+            fs::hard_link(&src, &alias).unwrap();
+            assert!(replacement(&src, &src).is_err());
+            assert!(replacement(&src, &dir.path().join(".").join(name)).is_err());
+            assert!(replacement(&src, &alias).is_err());
+            #[cfg(unix)]
+            {
+                let link = src.with_extension("symlink");
+                std::os::unix::fs::symlink(&src, &link).unwrap();
+                assert!(replacement(&src, &link).is_err());
+            }
+            assert_eq!(fs::read(&src).unwrap(), b"original");
+        }
+    }
+
+    #[test]
+    fn archive_commit_requires_success_and_approval() {
+        let src = crate::asset(crate::SAMPLE);
+        let book = Book::open(&src).unwrap();
+        for format in [ExportFormat::Cbz, ExportFormat::Cbt] {
+            let dir = tempfile::tempdir().unwrap();
+            let name = if format == ExportFormat::Cbz {
+                "out.cbz"
+            } else {
+                "out.cbt"
+            };
+            let out = dir.path().join(name);
+            fs::write(&out, b"keep").unwrap();
+            let approve = || Some(replacement(&src, &out).unwrap());
+            let unchanged = || {
+                assert_eq!(fs::read(&out).unwrap(), b"keep");
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            };
+            let cancel = AtomicBool::new(false);
+            let result = write_output(format, &out, approve(), Some(&cancel), |sink| {
+                sink.write_entry("first.jpg", b"partial")?;
+                cancel.store(true, Ordering::Relaxed);
+                Ok(1)
+            });
+            assert_eq!(result.unwrap_err(), "Export cancelled");
+            unchanged();
+
+            let result = write_output(format, &out, approve(), None, |sink| {
+                sink.write_entry("first.jpg", b"partial")?;
+                Err("simulated write failure".into())
+            });
+            assert_eq!(result.unwrap_err(), "simulated write failure");
+            unchanged();
+
+            let export = |approved| {
+                export_panels(
+                    &book,
+                    &progress::Layouts::new(),
+                    &[0],
+                    false,
+                    false,
+                    format,
+                    ImageEncoding::Jpeg(90),
+                    &out,
+                    approved,
+                    None,
+                    None,
+                )
+            };
+            assert!(export(None).is_err());
+            unchanged();
+            let count = export(approve()).unwrap();
+            let saved = Book::open(&out).unwrap();
+            assert_eq!(saved.len(), count);
+            saved.reader().page_limited(0, 512).unwrap();
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
@@ -328,6 +440,7 @@ mod tests {
             &cbt_path,
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(count >= 2);
@@ -355,6 +468,7 @@ mod tests {
             ExportFormat::Folder,
             ImageEncoding::Jpeg(85),
             &dir_path,
+            None,
             None,
             None,
         )
@@ -385,6 +499,7 @@ mod tests {
             &dir_path,
             None,
             None,
+            None,
         )
         .unwrap_err();
         assert!(overwrite_err.contains("Cannot overwrite existing file 0002_01.jpg"));
@@ -403,6 +518,7 @@ mod tests {
             ExportFormat::Cbz,
             ImageEncoding::Jpeg(90),
             &cancelled_path,
+            None,
             None,
             Some(&cancel),
         )

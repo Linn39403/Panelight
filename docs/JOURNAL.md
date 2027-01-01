@@ -1,5 +1,9 @@
 # Panelight development journal
 
+## Unreleased
+
+- CBZ and CBT exports now preserve existing archives on cancellation or failure. Panelight refuses to replace the open comic and asks before replacing other archives.
+
 ## 0.5.2
 
 - Fixed tall borderless dialogue splitting in Lite (merging unframed multi-line dialogue blocks back into their panel when flanked by a full-height neighbor) and added uncovered Lite panel recovery with re-ordered reading sequence in AI.
