@@ -44,7 +44,7 @@ const previews = (() => {
     const node = document.createElement("button");
     node.dataset.page = n;
     node.setAttribute("aria-label", "Page " + n);
-    node.innerHTML = '<img alt="" draggable="false"><span></span>';
+    node.innerHTML = '<img alt="" decoding="async" draggable="false"><span></span>';
     node.lastChild.textContent = n;
     node.onclick = () => commit(n);
     return node;

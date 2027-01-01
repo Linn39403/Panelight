@@ -2,7 +2,7 @@
 
 A Linux-first offline comic reader written in Rust. Both editions include *Last Train to Orbit*, an original seven-page comic with 33 panels.
 
-To check your edition and version, open the top-right **…** menu on desktop (or the settings gear on the web) and look at the bottom. The desktop app also shows the version next to the edition on Home.
+To check your edition and version, open the top-right **…** menu and look at the bottom. The desktop app also shows the version next to the edition on Home.
 
 - **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
 - **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts. When the model is available, click the **AI**/**LITE** badge in the toolbar (or use the top-right **…** menu) to switch between AI and Lite detection while reading. The AI edition remembers your choice per comic.
@@ -11,9 +11,9 @@ To check your edition and version, open the top-right **…** menu on desktop (o
 
 [Try Panelight Lite in your browser](https://linn39403.github.io/Panelight/). Choose **Open file** or drop a comic archive, PDF or image onto the reader. Choose **Folder** for a folder of page images. Select several volumes together to open the next one with N in filename order. Your files stay on your device.
 
-Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The settings gear holds extra controls on small screens. Some browsers reserve shortcuts.
+Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The web reader matches desktop with the **Guided | Page** toggle order and a single top-right **…** menu popover that keeps the page visible (no dimming backdrop) while adjusting background or reading comfort. Some browsers reserve shortcuts.
 
-**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Full-page view supports **Spread** (`S`), **Cover** offset (`Shift+S`), and vertical **Scroll** (`V`). Open **Settings** to toggle **Night Ink (invert)** (`I`) or export/import panel edits as desktop-compatible JSON (`.panelight.json`).
+**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Full-page view supports **Spread** (`S`), **Cover** offset (`Shift+S`), and vertical **Scroll** (`V`). Open the **…** menu to toggle **Night Ink** (`I`) or export/import panel edits as desktop-compatible JSON (`.panelight.json`).
 
 ## Desktop app
 
@@ -71,8 +71,8 @@ Use the back arrow to return Home and the button beside it to show or hide the s
 | Resize the lens | Use the wheel over the comic or press `[` and `]`. The arrow keys still navigate. |
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |
 | Open a file or folder | Ctrl+O or Ctrl+Shift+O |
-| Set the reading background | Open the top-right **…** menu (or the gear on the web) to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
-| Night Ink (invert) | Press I, or toggle **Night Ink (invert)** under Reading comfort in the **…** menu (desktop) or Settings (web). |
+| Set the reading background | Open the top-right **…** menu to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
+| Night Ink (invert) | Press I, or toggle **Night Ink** under Comfort in the **…** menu. |
 | Switch AI / Lite detection | Click the AI/LITE badge or use the **…** menu (AI edition only, when model weights are present). |
 | Toggle fullscreen | F11 |
 
@@ -160,7 +160,7 @@ rustup target add wasm32-unknown-unknown
 node web/check.mjs
 ```
 
-Serve `dist/web` over HTTP to test locally. The sample skips the WebAssembly download. Opening a local comic starts a worker that prepares the current page and the next. The browser limits images to 64 MiB, 48 megapixels and 16,384 pixels per side, with up to 2,048 pixels on the long edge for display. The separate PDF renderer loads only for PDFs and accepts files up to 256 MiB.
+Serve `dist/web` over HTTP to test locally. The sample skips the WebAssembly download. Opening a local comic starts a worker that prepares the current page and the next and caches detected panel boxes per book (up to 512 entries), while skipping alpha scans for JPEGs and decoding images asynchronously. The service worker uses network-first HTML updates with offline fallback and cache-first versioned assets. The browser limits images to 64 MiB, 48 megapixels and 16,384 pixels per side, with up to 2,048 pixels on the long edge for display. The separate PDF renderer loads only for PDFs and accepts files up to 256 MiB.
 
 ## Architecture
 
