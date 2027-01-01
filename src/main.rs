@@ -10,6 +10,8 @@ mod canvas;
 mod detect;
 mod dialog;
 mod editor;
+#[cfg(test)]
+mod endurance;
 mod export;
 mod filmstrip;
 mod home;

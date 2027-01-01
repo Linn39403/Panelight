@@ -1,0 +1,36 @@
+name: Reader endurance
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - scripts/endurance.py
+      - src/endurance.rs
+      - .github/workflows/endurance.yml
+permissions:
+  contents: read
+jobs:
+  endurance:
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'dev' && contains(github.event.pull_request.body, '<!-- run-endurance -->'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Lite, AI]
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - if: matrix.edition == 'AI'
+        run: ./scripts/fetch-model.sh
+      - run: python3 scripts/endurance.py "${{ matrix.edition }}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: endurance-${{ matrix.edition }}
+          path: target/validation
+          retention-days: 90
