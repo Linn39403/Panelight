@@ -143,6 +143,7 @@ jobs:
         if: "!cancelled() && runner.os == 'Linux' && (github.head_ref == 'dev' || inputs.native_mac)"
         run: |
           python3 scripts/test_bench.py
+          if [[ "${{ matrix.edition }}" == Lite ]]; then export RUST_TEST_THREADS=1; fi
           python3 scripts/bench.py "${{ matrix.edition }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: "!cancelled() && (github.head_ref == 'dev' || inputs.native_mac)"

@@ -96,6 +96,8 @@ def probe(root, pages, edition):
             env["PANELIGHT_FIRST_ONLY"] = "1"
         output = subprocess.check_output(cmd, env=env, text=True, timeout=1200)
         for line in output.splitlines():
+            # Single-threaded libtest can prefix the first record on the same line.
+            line = line.removeprefix("test validation::probe ... ")
             if line.startswith("METRIC "):
                 _, name, ns = line.split()
                 metrics[name].append(int(ns) / 1e6)
