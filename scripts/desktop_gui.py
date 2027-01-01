@@ -133,6 +133,8 @@ def available():
 
 def changed(a, b):
     from PIL import ImageChops, ImageStat
+    # Compare the artwork, allowing minor pixel alignment changes on restart.
+    a, b = (image.resize((48, 48)) for image in (a, b))
     return max(ImageStat.Stat(ImageChops.difference(a, b)).mean) > 5
 
 
@@ -229,8 +231,6 @@ def exercise(exe, sample, profile, edition):
             desktop.key("3")
             desktop.key("enter")
             at(2, 0)
-            time.sleep(.5)
-            page_three = desktop.capture()
             desktop.key("ctrl+o")
             time.sleep(1.5)
             if desktop.focused() and not MAC:
@@ -243,12 +243,25 @@ def exercise(exe, sample, profile, edition):
                 wait(desktop.focused, "dialog return", app)
             desktop.key("pagedown")
             at(3, 0)
+            time.sleep(.5)
+            page_four = wait(painted, "page four pixels", app)
             desktop.key("pageup")
             at(2, 0)
+
+            def settled_crop():
+                shot = painted()
+                if shot is None or not changed(page_four, shot):
+                    return None
+                time.sleep(.25)
+                return shot if not changed(shot, desktop.capture()) else None
+
+            page_three = wait(settled_crop, "stable page three crop", app)
         except Exception:
             if desktop and desktop.focused():
                 OUT.mkdir(parents=True, exist_ok=True)
                 desktop.capture().save(OUT / "sample-failure.png")
+                if phase == "restart":
+                    page_three.save(OUT / "sample-expected.png")
             raise
         finally:
             stop(app)
