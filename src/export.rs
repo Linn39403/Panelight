@@ -167,7 +167,10 @@ fn write_output(
         ExportFormat::Cbz => ".cbz",
         ExportFormat::Cbt => ".cbt",
     };
-    let dir = out.parent().unwrap_or(Path::new("."));
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let staged = tempfile::Builder::new()
         .prefix(".panelight-")
         .suffix(suffix)
@@ -196,13 +199,19 @@ fn write_output(
         if current != original || out.is_symlink() {
             return Err("Destination changed during export. Choose the file again.".into());
         }
-        drop(current);
-        drop(original);
+        // A portable rename cannot compare file identities atomically.
+        // Keep the check adjacent to publication and retain the open handles.
         staged.persist(out)
     } else {
         staged.persist_noclobber(out)
     }
     .map_err(|e| format!("Cannot save {}: {}", out.display(), e.error))?;
+    // Publication has already succeeded. Some filesystems cannot sync a
+    // directory, so warn without reporting a failed export or removing it.
+    #[cfg(unix)]
+    if let Err(e) = File::open(dir).and_then(|folder| folder.sync_all()) {
+        eprintln!("Archive saved, but could not sync its parent directory: {e}");
+    }
     Ok(count)
 }
 
