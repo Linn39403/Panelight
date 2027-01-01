@@ -174,7 +174,7 @@ impl Reader {
             && self.current.detail.is_none()
             && let Some(book) = &mut self.book
         {
-            book.request(self.page, Resolution::Detail, self.ai);
+            book.request(self.page, Resolution::Detail, self.ai, self.settings.invert);
         }
         let id = self.current.detail.as_ref().map_or(id, TextureHandle::id);
         let uv = egui::Rect::from_min_max(

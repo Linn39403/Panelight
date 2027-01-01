@@ -65,10 +65,11 @@ fn asset(name: &str) -> PathBuf {
 }
 
 fn main() -> eframe::Result {
+    let initial = settings::Settings::default();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(APP_NAME)
-            .with_inner_size([1160., 800.])
+            .with_inner_size(initial.window_size)
             .with_min_inner_size([780., 480.]),
         ..Default::default()
     };
@@ -150,6 +151,7 @@ struct Reader {
     current: Page,
     ahead: Page,
     settings: settings::Settings,
+    last_invert: bool,
     panel: usize,
     guided: bool,
     spread: bool,
@@ -172,6 +174,9 @@ struct Reader {
 impl Reader {
     fn new() -> Self {
         let ai_available = cfg!(feature = "ai") && asset("model/panels.onnx").is_file();
+        let settings = settings::Settings::default();
+        let sidebar_open = settings.sidebar_open;
+        let last_invert = settings.invert;
         Self {
             dialog: None,
             opening: opening::Opening::default(),
@@ -187,7 +192,7 @@ impl Reader {
             before_jump: None,
             bookmarks_open: false,
             help_open: false,
-            sidebar_open: true,
+            sidebar_open,
             focus_mode: false,
             peek_at: None,
             notice: None,
@@ -206,7 +211,8 @@ impl Reader {
             page: 0,
             current: Page::default(),
             ahead: Page::default(),
-            settings: settings::Settings::default(),
+            settings,
+            last_invert,
             panel: 0,
             guided: true,
             spread: false,
@@ -264,6 +270,7 @@ impl Reader {
             panel: self.panel,
             rtl: self.rtl,
             guided: self.guided,
+            ai: self.ai_available.then_some(self.ai),
         })
     }
 
@@ -366,10 +373,27 @@ impl Reader {
     fn schedule(&mut self) {
         let Some(book) = &mut self.book else { return };
         if !self.current.ready() {
-            book.request(self.page, Resolution::Base, self.ai);
+            book.request(self.page, Resolution::Base, self.ai, self.settings.invert);
         } else if !self.ahead.ready() {
-            book.request(self.page + 1, Resolution::Base, self.ai);
+            book.request(
+                self.page + 1,
+                Resolution::Base,
+                self.ai,
+                self.settings.invert,
+            );
         }
+    }
+
+    fn apply_invert(&mut self, ctx: &Context) {
+        self.last_invert = self.settings.invert;
+        self.ahead = Page::default();
+        self.current.texture = None;
+        self.current.detail = None;
+        self.current.panels.clear();
+        self.current.automatic = None;
+        self.current.error = None;
+        self.schedule();
+        ctx.request_repaint();
     }
 
     fn toggle_ai(&mut self, ctx: &Context) {
@@ -1440,6 +1464,17 @@ impl eframe::App for Reader {
         if self.dialog.is_none() {
             self.keys(ui.ctx());
         }
+        self.settings.sidebar_open = self.sidebar_open;
+        let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if !fullscreen {
+            let sz = ui.ctx().content_rect().size();
+            if sz.x.is_finite() && sz.y.is_finite() && sz.x >= 780. && sz.y >= 480. {
+                self.settings.window_size = [sz.x.round().min(3840.), sz.y.round().min(2160.)];
+            }
+        }
+        if self.settings.invert != self.last_invert {
+            self.apply_invert(ui.ctx());
+        }
         // Keep imports and exports tied to the book that opened the sheet.
         if self.dialog.is_none() {
             self.poll_open(ui.ctx());
@@ -1460,6 +1495,8 @@ impl eframe::App for Reader {
                         .inner_margin(Margin::symmetric(14, 0)),
                 )
                 .show(ui, |ui| self.header(ui));
+        } else if let Err(e) = self.settings.persist(ui.ctx()) {
+            self.error = Some(format!("Could not save settings. {e}"));
         }
         self.poll_dialog(ui.ctx(), frame);
         if let Some(e) = self.error.clone() {

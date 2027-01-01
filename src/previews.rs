@@ -42,7 +42,7 @@ const MAX_PANEL_CACHE: usize = 512;
 /// Each book owns its channels. Closing a book disconnects its workers and drops stale results.
 pub struct OpenBook {
     pub len: usize,
-    load: mpsc::Sender<(usize, Resolution, bool)>,
+    load: mpsc::Sender<(usize, Resolution, bool, bool)>,
     pub pages: mpsc::Receiver<(usize, Resolution, Page)>,
     pub loading: bool,
     requests: mpsc::Sender<usize>,
@@ -65,7 +65,7 @@ impl OpenBook {
         std::thread::spawn(move || {
             let mut reader = worker.reader();
             let mut panel_cache: HashMap<(usize, bool), Vec<detect::Rect>> = HashMap::new();
-            for (index, resolution, ai) in tasks {
+            for (index, resolution, ai, invert) in tasks {
                 let limit = match resolution {
                     Resolution::Base => base_limit,
                     Resolution::Detail => detail_limit,
@@ -73,25 +73,32 @@ impl OpenBook {
                 let decoded = reader.page_limited(index, limit);
                 let mut page = Page::default();
                 match decoded {
-                    Ok((image, _)) if resolution == Resolution::Detail => {
+                    Ok((mut image, _)) if resolution == Resolution::Detail => {
+                        if invert {
+                            for b in image.as_mut() {
+                                *b = 255 - *b;
+                            }
+                        }
                         page.detail = Some(texture(&display, &image));
                     }
-                    Ok((image, source_edge)) => {
-                        // Full-page reading can start before inference finishes.
-                        let handle = texture(&display, &image);
-                        let early = Page {
-                            texture: Some(handle.clone()),
-                            ..Page::default()
-                        };
-                        if publish.send((index, resolution, early)).is_err() {
-                            break;
-                        }
-                        display.request_repaint();
-                        page.texture = Some(handle);
+                    Ok((mut image, source_edge)) => {
                         page.can_sharpen = source_edge.min(detail_limit) > base_limit;
                         if let Some(cached) = panel_cache.get(&(index, ai)) {
                             page.panels = cached.clone();
                         } else {
+                            if !invert {
+                                // Full-page reading can start before inference finishes.
+                                let handle = texture(&display, &image);
+                                let early = Page {
+                                    texture: Some(handle.clone()),
+                                    ..Page::default()
+                                };
+                                if publish.send((index, resolution, early)).is_err() {
+                                    break;
+                                }
+                                display.request_repaint();
+                                page.texture = Some(handle);
+                            }
                             match detect::detect(&image, ai) {
                                 Ok(panels) => {
                                     if panel_cache.len() >= MAX_PANEL_CACHE
@@ -107,6 +114,14 @@ impl OpenBook {
                                     page.panels = vec![[0, 0, image.width(), image.height()]];
                                 }
                             }
+                        }
+                        if page.texture.is_none() {
+                            if invert {
+                                for b in image.as_mut() {
+                                    *b = 255 - *b;
+                                }
+                            }
+                            page.texture = Some(texture(&display, &image));
                         }
                     }
                     Err(e) => page.error = Some(format!("Cannot read page {}. {e}", index + 1)),
@@ -144,9 +159,9 @@ impl OpenBook {
         }
     }
 
-    pub fn request(&mut self, index: usize, resolution: Resolution, ai: bool) {
+    pub fn request(&mut self, index: usize, resolution: Resolution, ai: bool, invert: bool) {
         if !self.loading && index < self.len {
-            self.loading = self.load.send((index, resolution, ai)).is_ok();
+            self.loading = self.load.send((index, resolution, ai, invert)).is_ok();
         }
     }
 

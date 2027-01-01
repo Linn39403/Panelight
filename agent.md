@@ -6,6 +6,7 @@ Panelight is a Linux-first Rust desktop reader. Keep the same controls, file for
 - Keep archive reads and detection off the UI thread. Bound queued work and image caches. Preserve instant panel changes.
 - Check both editions with the bundled sample. Use generated fixtures for tests and screenshots. Keep personal comics, local reading history, weights and build outputs out of Git.
 - Update [the journal](docs/JOURNAL.md) for user-visible changes and [the guide](docs/GUIDE.md) for new controls or build requirements.
+- Never commit or push directly to `main`; always work on a feature branch and open a pull request.
 
 Run these checks from the repository root. Use Git Bash on Windows.
 

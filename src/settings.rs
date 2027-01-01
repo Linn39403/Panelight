@@ -6,7 +6,11 @@ pub struct Settings {
     pub background: Color32,
     pub dim: f32,
     pub warmth: f32,
-    saved: (Color32, u8, u8),
+    pub invert: bool,
+    pub sidebar_open: bool,
+    pub window_size: [f32; 2],
+    saved: (Color32, u8, u8, bool),
+    saved_ui: (bool, [u32; 2]),
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -22,24 +26,49 @@ impl Default for Settings {
             .and_then(|text| Color32::from_hex(text.trim()).ok())
             .filter(|c| c.is_opaque())
             .unwrap_or(INK);
-        let (dim, warmth) = dir
+        let (dim, warmth, invert) = dir
             .as_ref()
             .and_then(|dir| fs::read_to_string(dir.join("tint")).ok())
             .and_then(|text| {
                 let mut parts = text.split_whitespace();
                 let d: f32 = parts.next()?.parse().ok()?;
                 let w: f32 = parts.next()?.parse().ok()?;
-                (d.is_finite() && w.is_finite()).then(|| (d.clamp(0., 0.65), w.clamp(0., 0.35)))
+                let inv: bool = match parts.next() {
+                    Some(tok) => tok.parse().ok()?,
+                    None => false,
+                };
+                (d.is_finite() && w.is_finite())
+                    .then(|| (d.clamp(0., 0.65), w.clamp(0., 0.35), inv))
             })
-            .unwrap_or((0., 0.));
+            .unwrap_or((0., 0., false));
+        let (sidebar_open, window_size) = dir
+            .as_ref()
+            .and_then(|dir| fs::read_to_string(dir.join("ui")).ok())
+            .and_then(|text| {
+                let mut parts = text.split_whitespace();
+                let sidebar: bool = parts.next()?.parse().ok()?;
+                let w: f32 = parts.next()?.parse().ok()?;
+                let h: f32 = parts.next()?.parse().ok()?;
+                (w.is_finite() && h.is_finite())
+                    .then(|| (sidebar, [w.clamp(780., 3840.), h.clamp(480., 2160.)]))
+            })
+            .unwrap_or((true, [1160., 800.]));
         Self {
             background,
             dim,
             warmth,
+            invert,
+            sidebar_open,
+            window_size,
             saved: (
                 background,
                 (dim * 100.).round() as u8,
                 (warmth * 100.).round() as u8,
+                invert,
+            ),
+            saved_ui: (
+                sidebar_open,
+                [window_size[0].round() as u32, window_size[1].round() as u32],
             ),
         }
     }
@@ -93,9 +122,14 @@ impl Settings {
                     .text("Warmth")
                     .custom_formatter(|v, _| format!("{:.0}%", v * 100.)),
             );
-            if (self.dim > 0. || self.warmth > 0.) && ui.button("Reset tint").clicked() {
+            ui.checkbox(&mut self.invert, "Night Ink (invert)")
+                .on_hover_text("Invert page colors for dark reading · I");
+            if (self.dim > 0. || self.warmth > 0. || self.invert)
+                && ui.button("Reset tint").clicked()
+            {
                 self.dim = 0.;
                 self.warmth = 0.;
+                self.invert = false;
             }
         });
     }
@@ -106,20 +140,39 @@ impl Settings {
             self.background,
             (self.dim * 100.).round() as u8,
             (self.warmth * 100.).round() as u8,
+            self.invert,
         );
-        if current != self.saved && !ctx.input(|i| i.pointer.any_down()) {
-            self.saved = current;
+        let current_ui = (
+            self.sidebar_open,
+            [
+                self.window_size[0].clamp(780., 3840.).round() as u32,
+                self.window_size[1].clamp(480., 2160.).round() as u32,
+            ],
+        );
+        let dragging = ctx.input(|i| i.pointer.any_down());
+        if (current != self.saved || current_ui != self.saved_ui) && !dragging {
             if let Some(dir) = config_dir() {
                 fs::create_dir_all(&dir)?;
-                crate::progress::replace(
-                    &dir.join("background"),
-                    self.saved.0.to_hex().as_bytes(),
-                )?;
-                crate::progress::replace(
-                    &dir.join("tint"),
-                    format!("{:.2} {:.2}", self.dim, self.warmth).as_bytes(),
-                )?;
+                if current != self.saved {
+                    crate::progress::replace(
+                        &dir.join("background"),
+                        current.0.to_hex().as_bytes(),
+                    )?;
+                    crate::progress::replace(
+                        &dir.join("tint"),
+                        format!("{:.2} {:.2} {}", self.dim, self.warmth, self.invert).as_bytes(),
+                    )?;
+                }
+                if current_ui != self.saved_ui {
+                    crate::progress::replace(
+                        &dir.join("ui"),
+                        format!("{} {} {}", current_ui.0, current_ui.1[0], current_ui.1[1])
+                            .as_bytes(),
+                    )?;
+                }
             }
+            self.saved = current;
+            self.saved_ui = current_ui;
         }
         Ok(())
     }

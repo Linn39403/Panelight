@@ -7,6 +7,7 @@ struct Cover {
     status: String,
     fraction: f32,
     percent: String,
+    done: bool,
 }
 
 fn cover(ctx: &Context, path: &Path) -> Cover {
@@ -17,6 +18,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
             .unwrap_or_else(|| Book::title(path));
         let saved = Progress::open(path).read();
         let page = saved.map_or(0, |p| p.page).min(book.len() - 1) + 1;
+        let done = page == book.len() && book.len() > 1;
         let mut status = format!("Page {page} / {}", book.len());
         if let Some(p) = saved.filter(|p| p.guided) {
             status.push_str(&format!("   ·   Panel {}", p.panel.saturating_add(1)));
@@ -31,6 +33,7 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
             status,
             fraction: page as f32 / book.len() as f32,
             percent: format!("{}%", page * 100 / book.len()),
+            done,
         };
     }
     Cover {
@@ -39,11 +42,24 @@ fn cover(ctx: &Context, path: &Path) -> Cover {
         status: "File unavailable".into(),
         fraction: 0.,
         percent: String::new(),
+        done: false,
     }
+}
+
+fn matches_filter(path: &Path, cover: Option<&Cover>, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let filename = path.file_name().unwrap_or_default().to_string_lossy();
+    if filename.to_lowercase().contains(query) {
+        return true;
+    }
+    cover.is_some_and(|c| c.title.to_lowercase().contains(query))
 }
 
 pub(super) struct Home {
     cards: Vec<(PathBuf, Option<Cover>)>,
+    filter: String,
     sample: bool,
     request: mpsc::Sender<PathBuf>,
     results: mpsc::Receiver<(PathBuf, Cover)>,
@@ -70,6 +86,7 @@ impl Home {
         });
         Self {
             cards: paths.into_iter().map(|p| (p, None)).collect(),
+            filter: String::new(),
             sample,
             request,
             results,
@@ -121,8 +138,30 @@ impl Home {
                     if ui.button("Read sample").clicked() {
                         action = Some((asset(SAMPLE), false));
                     }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if !self.filter.is_empty()
+                            && ui.button("×").on_hover_text("Clear filter").clicked()
+                        {
+                            self.filter.clear();
+                        }
+                        ui.add(
+                            TextEdit::singleline(&mut self.filter)
+                                .hint_text("Filter recents…")
+                                .desired_width(200.),
+                        );
+                    });
                 });
                 ui.add_space(14.);
+                let query = self.filter.trim().to_lowercase();
+                let filtered: Vec<&(PathBuf, Option<Cover>)> = self
+                    .cards
+                    .iter()
+                    .filter(|(path, cover)| matches_filter(path, cover.as_ref(), &query))
+                    .collect();
+                if !query.is_empty() && filtered.is_empty() {
+                    ui.label(RichText::new("No matching comics.").color(MUTED).size(16.));
+                    return;
+                }
                 let gap = 24.;
                 let width = ui.available_width();
                 let columns = ((width + gap) / (174. + gap)).floor().max(1.) as usize;
@@ -130,10 +169,10 @@ impl Home {
                 let h = (w * 1.35).min(262.);
                 let origin = ui.cursor().min;
                 ui.allocate_exact_size(
-                    vec2(width, self.cards.len().div_ceil(columns) as f32 * (h + 86.)),
+                    vec2(width, filtered.len().div_ceil(columns) as f32 * (h + 86.)),
                     Sense::hover(),
                 );
-                for (i, (path, cover)) in self.cards.iter().enumerate() {
+                for (i, (path, cover)) in filtered.into_iter().enumerate() {
                     let pos = origin
                         + vec2(
                             (i % columns) as f32 * (w + gap),
@@ -162,7 +201,30 @@ impl Home {
                         .into_galley(ui, Some(TextWrapMode::Truncate), w, TextStyle::Body);
                     painter.galley(art.left_bottom() + vec2(0., 10.), title, Color32::WHITE);
                     if let Some(cover) = cover {
-                        if cover.fraction > 0. {
+                        if cover.done {
+                            let badge = Rect::from_min_size(
+                                art.left_bottom() + vec2(8., -35.),
+                                vec2(68., 24.),
+                            );
+                            painter.rect_filled(badge, 5, INK);
+                            painter.text(
+                                badge.center() - vec2(7., 0.),
+                                Align2::CENTER_CENTER,
+                                "100%",
+                                FontId::proportional(14.),
+                                GOLD,
+                            );
+                            // Default egui fonts lack U+2713; draw the checkmark directly in GOLD.
+                            let c = badge.right_center() - vec2(12., 0.);
+                            painter.line_segment(
+                                [c + vec2(-4.5, 0.5), c + vec2(-1.5, 3.5)],
+                                (1.8, GOLD),
+                            );
+                            painter.line_segment(
+                                [c + vec2(-1.5, 3.5), c + vec2(4.5, -3.5)],
+                                (1.8, GOLD),
+                            );
+                        } else if cover.fraction > 0. {
                             let badge = Rect::from_min_size(
                                 art.left_bottom() + vec2(8., -35.),
                                 vec2(54., 24.),
@@ -317,5 +379,28 @@ impl Reader {
             }
             ui.ctx().request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_filter_by_filename_or_title() {
+        let path = Path::new("/comics/Last_Train_to_Orbit.cbz");
+        let cover = Cover {
+            title: "Orbital Express".into(),
+            image: None,
+            status: "Page 10 / 10".into(),
+            fraction: 1.,
+            percent: "100%".into(),
+            done: true,
+        };
+        assert!(matches_filter(path, None, ""));
+        assert!(matches_filter(path, None, "train"));
+        assert!(!matches_filter(path, None, "express"));
+        assert!(matches_filter(path, Some(&cover), "express"));
+        assert!(!matches_filter(path, Some(&cover), "missing"));
     }
 }

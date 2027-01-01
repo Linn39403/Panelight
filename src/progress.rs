@@ -18,6 +18,7 @@ pub struct Position {
     pub panel: usize,
     pub guided: bool,
     pub rtl: bool,
+    pub ai: Option<bool>,
 }
 
 impl Position {
@@ -95,7 +96,7 @@ pub(crate) fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-const HISTORY_LEN: usize = 12;
+const HISTORY_LEN: usize = 36;
 const LIST_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -290,7 +291,10 @@ fn read_position(file: &Path) -> Option<Position> {
 }
 
 fn position_line(p: Position) -> String {
-    format!("{} {} {} {}\n", p.page, p.panel, p.guided, p.rtl)
+    match p.ai {
+        Some(ai) => format!("{} {} {} {} {ai}\n", p.page, p.panel, p.guided, p.rtl),
+        None => format!("{} {} {} {}\n", p.page, p.panel, p.guided, p.rtl),
+    }
 }
 
 fn parse_position(text: &str) -> Option<Position> {
@@ -303,6 +307,10 @@ fn parse_position(text: &str) -> Option<Position> {
         panel: fields.next()?.parse().ok()?,
         guided: fields.next()?.parse().ok()?,
         rtl: fields.next()?.parse().ok()?,
+        ai: match fields.next() {
+            Some(tok) => Some(tok.parse().ok()?),
+            None => None,
+        },
     };
     fields.next().is_none().then_some(position)
 }
@@ -842,6 +850,7 @@ mod tests {
             panel: 1,
             guided: true,
             rtl: false,
+            ai: None,
         };
         let b = Position { rtl: true, ..a };
         let full = Position { guided: false, ..a };
@@ -883,6 +892,7 @@ mod tests {
             panel: 0,
             guided: false,
             rtl: false,
+            ai: None,
         };
         let b = Position { page: 2, ..a };
         let stale = book.set_bookmark(a, true).unwrap()[0];
@@ -905,15 +915,15 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let file = dir.join("recent");
         assert!(read_recent(&file).unwrap().is_empty());
-        for i in 0..13 {
+        for i in 0..37 {
             update_recent(&dir, &dir.join(i.to_string()), true).unwrap();
         }
         let first = dir.join("1");
         update_recent(&dir, &first, true).unwrap();
         let paths = read_recent(&file).unwrap();
-        assert_eq!(paths.len(), 12);
+        assert_eq!(paths.len(), 36);
         assert_eq!(paths[0], first);
-        assert_eq!(paths[1], dir.join("12"));
+        assert_eq!(paths[1], dir.join("36"));
         assert!(!paths.contains(&dir.join("0")));
         update_recent(&dir, &first, false).unwrap();
         assert_eq!(read_recent(&file).unwrap(), paths[1..]);
@@ -934,12 +944,14 @@ mod tests {
             panel: 4,
             guided: true,
             rtl: false,
+            ai: Some(true),
         };
         let next = Position {
             page: 14,
             panel: 0,
             guided: false,
             rtl: true,
+            ai: None,
         };
         reader.save(first).unwrap();
         let mut idle = Progress {
@@ -947,6 +959,9 @@ mod tests {
             last: read_position(&file),
         };
         assert_eq!(idle.read(), Some(first));
+        // Backward compatibility with legacy 4-field position files.
+        fs::write(&file, "13 4 true false\n").unwrap();
+        assert_eq!(read_position(&file), Some(Position { ai: None, ..first }));
         reader.save(next).unwrap();
         idle.save(first).unwrap();
         assert_eq!(read_position(&file), Some(next));

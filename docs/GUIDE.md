@@ -5,7 +5,7 @@ A Linux-first offline comic reader written in Rust. Both editions include *Last 
 To check your edition and version, open the top-right **…** menu on desktop (or the settings gear on the web) and look at the bottom. The desktop app also shows the version next to the edition on Home.
 
 - **Lite** scans a small grayscale version of each page for light or dark gaps between panels. Start here on older laptops. Lite ignores some thin dark lines that would otherwise split a full-page illustration into a main panel and a narrow, offset fragment.
-- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts. When the model is available, click the **AI**/**LITE** badge in the toolbar (or use the top-right **…** menu) to switch between AI and Lite detection while reading.
+- **AI** runs RF-DETR locally on up to two CPU threads. It can handle some interrupted borders. A single prediction with at least 90% confidence covering at least 90% of both page dimensions keeps the whole page visible. Missing weights, no detections or a weaker single prediction trigger Lite detection. The model is trained on manga and can make mistakes on color comics or unusual layouts. When the model is available, click the **AI**/**LITE** badge in the toolbar (or use the top-right **…** menu) to switch between AI and Lite detection while reading. The AI edition remembers your choice per comic.
 
 ## Try it
 
@@ -13,7 +13,7 @@ To check your edition and version, open the top-right **…** menu on desktop (o
 
 Use the Lite controls below, or press **?** for browser shortcuts. On a phone, tap a panel in Full page view to start Guided reading and swipe to turn. The settings gear holds extra controls on small screens. Some browsers reserve shortcuts.
 
-**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Open **Settings** to export or import panel edits as desktop-compatible JSON (`.panelight.json`).
+**Home** shows recent covers in this tab and **Read sample** returns to *Last Train to Orbit*. After a reload, select the same file again. The browser saves your page, panel, reading direction, bookmarks and panel edits locally when site storage is available. Clearing site data removes these saves. Full-page view supports **Spread** (`S`), **Cover** offset (`Shift+S`), and vertical **Scroll** (`V`). Open **Settings** to toggle **Night Ink (invert)** (`I`) or export/import panel edits as desktop-compatible JSON (`.panelight.json`).
 
 ## Desktop app
 
@@ -27,7 +27,7 @@ On Linux, run `./desktop.sh install` from an extracted package to add that editi
 
 Use **Open file**, **Folder**, drag and drop, or `./panelight /path/to/book.cbz`. Supported formats include CBZ/ZIP (stored or Deflate), CBR/RAR, CB7/7z (LZMA, LZMA2 or Deflate), CBT/tar, image-based EPUB, PDF, PNG, JPEG, BMP, WebP and GIF (first frame). Panelight reads EPUB images in OPF `<spine>` reading order when present, falling back to filename order. A folder opens its direct image files in natural order.
 
-Run `./panelight` without a filename to see Home. Choose **Read sample** on the welcome screen or beside **Recently opened**. Each available cover shows the current page as a percentage of the book. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume.
+Run `./panelight` without a filename to see Home. Choose **Read sample** on the welcome screen or beside **Recently opened**. Use the filter box to search recent comics by title or filename. Each available cover shows the current page as a percentage of the book, marking completed multi-page books with **100% ✓**. Reaching the last page shows 100%, even if there are panels left on it. Click a cover to resume.
 
 ## Opening large comics
 
@@ -41,7 +41,7 @@ Detail can take a moment to appear while the next page is being prepared. The li
 
 ## Controls
 
-Use the back arrow to return Home and the button beside it to show or hide the sidebar. The single **…** button at top right opens **Menu & settings** (on both Home and the reader), including file and folder selection, panel editor, bookmarks, AI/Lite toggle, import/export, reading background, reading comfort (Dim and Warmth), keyboard shortcuts, and the edition/version. Press **?** for the shortcut list. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
+Use the back arrow to return Home and the button beside it to show or hide the sidebar. The single **…** button at top right opens **Menu & settings** (on both Home and the reader), including file and folder selection, panel editor, bookmarks, AI/Lite toggle, import/export, reading background, reading comfort (Dim, Warmth, and Night Ink invert), keyboard shortcuts, and the edition/version. Press **?** for the shortcut list. Use Cmd instead of Ctrl for Home, Open file and Folder on macOS.
 
 | Action | Control |
 | --- | --- |
@@ -72,16 +72,17 @@ Use the back arrow to return Home and the button beside it to show or hide the s
 | Adjust magnification | Shift + wheel changes magnification from 1.25× to 6×. Press `/` to restore the original size and 2× magnification. |
 | Open a file or folder | Ctrl+O or Ctrl+Shift+O |
 | Set the reading background | Open the top-right **…** menu (or the gear on the web) to select Black, Ink, Dark gray, Sepia, White, or a custom color. |
+| Night Ink (invert) | Press I, or toggle **Night Ink (invert)** under Reading comfort in the **…** menu (desktop) or Settings (web). |
 | Switch AI / Lite detection | Click the AI/LITE badge or use the **…** menu (AI edition only, when model weights are present). |
 | Toggle fullscreen | F11 |
 
-Reopen the same comic to resume its page, panel, view mode and reading direction. Both editions share local progress in `$XDG_STATE_HOME/panelight/positions` (normally `~/.local/state/panelight/positions`). Each file or folder gets a small record keyed by its full path. Moving or renaming it starts a new record. If the detectors find different panels, the reader uses the saved panel number up to the last available panel.
+Reopen the same comic to resume its page, panel, view mode, reading direction, and last AI/Lite detector choice (in the AI edition). Both editions share local progress in `$XDG_STATE_HOME/panelight/positions` (normally `~/.local/state/panelight/positions`). Each file or folder gets a small record keyed by its full path. Moving or renaming it starts a new record. If the detectors find different panels, the reader uses the saved panel number up to the last available panel.
 
 Bookmarks are shared between Lite and AI. They store page and panel numbers, reading direction and view mode in `$XDG_STATE_HOME/panelight/bookmarks`. Each comic has a 64 KiB limit for this list. Removing a comic from Recently opened leaves its bookmarks intact. Peek reuses the existing page texture and leaves reading progress unchanged.
 
-The two editions share the full local paths of the last 12 comics in `$XDG_STATE_HOME/panelight/recent` (normally `~/.local/state/panelight/recent`). The home screen loads visible first-page covers one at a time in the background. Covers stay in memory only while the screen is open.
+The two editions share the full local paths of the last 36 comics in `$XDG_STATE_HOME/panelight/recent` (normally `~/.local/state/panelight/recent`). The home screen loads visible first-page covers one at a time in the background. Covers stay in memory only while the screen is open.
 
-The **…** menu changes the background around the comic and reading comfort (Dim and Warmth). Both editions share the saved color in `$XDG_CONFIG_HOME/panelight/background` (normally `~/.config/panelight/background`).
+The **…** menu changes the background around the comic and reading comfort (Dim, Warmth, and Night Ink invert). Both editions share the saved settings in `$XDG_CONFIG_HOME/panelight` (normally `~/.config/panelight`), including background, tint, and desktop window size and sidebar state across launches.
 
 On Windows, new installs use `%LOCALAPPDATA%\panelight` for reading history and `%APPDATA%\panelight` for settings. If an older home folder exists and the corresponding AppData folder does not, Panelight keeps using the old location. Absolute XDG paths take precedence.
 
