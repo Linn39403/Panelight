@@ -8,15 +8,15 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=13">
+  <link rel="stylesheet" href="reader.css?v=14">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=5">
   <link rel="stylesheet" href="editor.css?v=5">
   <script defer src="sample.js?v=5"></script>
-  <script defer src="preview.js?v=6"></script>
-  <script defer src="library.js?v=9"></script>
+  <script defer src="preview.js?v=7"></script>
+  <script defer src="library.js?v=10"></script>
   <script defer src="editor.js?v=5"></script>
-  <script defer src="reader.js?v=15"></script>
+  <script defer src="reader.js?v=16"></script>
 </head>
 <body>
   <header>
@@ -30,16 +30,14 @@
     <input type="file" hidden multiple id="file" accept=".cbz,.zip,.cbr,.rar,.cb7,.7z,.cbt,.tar,.epub,.pdf,.png,.jpg,.jpeg,.jfif,.webp,.bmp,.gif,.apng">
     <input type="file" hidden multiple id="folder" webkitdirectory>
     <h1 id="name"></h1>
-    <button id="open" title="Open comic or image · Ctrl+O" aria-keyshortcuts="Control+O Meta+O">Open</button>
-    <button id="openFolder" title="Open image folder · Ctrl+Shift+O" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Folder</button>
     <div class="segmented" role="group" aria-label="Reading mode">
-      <button id="full" title="Full page view · Esc or G" aria-keyshortcuts="Escape">Page</button>
       <button id="guided" title="Guided panel view · G or double-click a panel" aria-keyshortcuts="G">Guided</button>
+      <button id="full" title="Full page view · Esc or G" aria-keyshortcuts="Escape">Page</button>
     </div>
     <button id="direction" title="Switch reading direction">LTR</button>
     <button id="focus" title="Focus mode · F (Esc to exit)" aria-keyshortcuts="F">Focus</button>
-    <button id="settings" aria-label="Settings" title="Settings &amp; shortcuts">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.6 2.5 2 .9 2.2-1.3 2.6 2.8-1.2 2.2.7 1.7 2.1.4v3.1l-2.6.7-.7 1.7 1.1 2.2-2.5 2.4-2.2-1.2-1.8.7-.6 2h-3.5l-.6-2.2-1.8-.8-2.2 1.1-2.5-2.6L4.3 16l-.7-1.7-2.2-.5v-3.6l2.3-.6.8-1.7-1.2-2.1 2.6-2.4L8 4.6l1.5-.6z"/></svg>
+    <button id="settings" aria-label="Menu &amp; settings" title="Menu &amp; settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg>
     </button>
   </header>
   <nav aria-label="Reader sidebar">
@@ -64,7 +62,7 @@
     <div id="pageThumbs" hidden></div>
   </nav>
   <main id="stage" aria-label="Comic reader">
-    <div id="art"><img alt="Last Train to Orbit" draggable="false"><img id="nextImg" alt="" draggable="false" hidden><div id="outline" hidden></div></div>
+    <div id="art"><img alt="Last Train to Orbit" decoding="async" draggable="false"><img id="nextImg" alt="" decoding="async" draggable="false" hidden><div id="outline" hidden></div></div>
     <div id="tintOverlay" aria-hidden="true"></div>
     <div id="focusProgress" aria-hidden="true"><div></div></div>
     <div id="glass" hidden><img alt="" draggable="false"></div>
@@ -108,9 +106,20 @@
       <span id="total"></span><button class="primary">Go</button><button type="button" data-close>Cancel</button>
     </form>
   </dialog>
-  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
-    <button data-close aria-label="Close settings">×</button>
-    <h2 id="settingsTitle">Settings</h2>
+  <dialog id="settingsDialog" aria-label="Menu &amp; settings">
+    <button id="open" class="menu-row" title="Open comic or image · Ctrl+O" aria-keyshortcuts="Control+O Meta+O"><span>Open file…</span><span class="kbd">Ctrl+O</span></button>
+    <button id="openFolder" class="menu-row" title="Open image folder · Ctrl+Shift+O" aria-keyshortcuts="Control+Shift+O Meta+Shift+O"><span>Open folder…</span><span class="kbd">Ctrl+Shift+O</span></button>
+    <hr class="settings-sep">
+    <h3 class="settings-section">Reading</h3>
+    <button id="menuEdit" class="menu-row" title="Edit panels · E"><span>Edit panels</span><span class="kbd">E</span></button>
+    <button id="menuBookmarks" class="menu-row" title="Show bookmarks · Ctrl+B"><span>Bookmarks</span><span class="kbd">Ctrl+B</span></button>
+    <details class="menu-collapse">
+      <summary>Export &amp; import</summary>
+      <button id="exportEdits" class="menu-row"><span>Export panel edits…</span></button>
+      <button id="importEdits" class="menu-row"><span>Import panel edits…</span></button>
+    </details>
+    <input type="file" hidden id="importEditsFile" accept=".json,application/json">
+    <hr class="settings-sep">
     <h3 class="settings-section">Appearance</h3>
     <div class="swatch-row">
       <div id="swatches" role="group" aria-label="Reading background presets"></div>
@@ -144,21 +153,13 @@
         </span>
       </label>
     </div>
-    <hr class="settings-sep">
-    <h3 class="settings-section">Panel edits</h3>
-    <input type="file" hidden id="importEditsFile" accept=".json,application/json">
-    <div class="edit-io">
-      <button id="exportEdits">Export edits</button>
-      <button id="importEdits">Import edits</button>
-    </div>
     <div id="smallTools"></div>
     <hr class="settings-sep">
     <div class="settings-footer">
-      <button id="help">Shortcuts (?)</button>
+      <button id="help">Shortcuts <span class="kbd">?</span></button>
       <small>Panelight Lite {{VERSION}}</small>
     </div>
-    <p class="settings-note">Files stay on this device. Reopen the same file to resume. Bookmarks and panel edits are saved in this browser.</p>
-    <p class="settings-note"><a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener">Get the desktop app ↗</a> · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
+    <p class="settings-note settings-links"><a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener">Desktop app ↗</a> · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
   </dialog>
   <dialog id="helpDialog" aria-labelledby="title">
     <button data-close aria-label="Close shortcuts">×</button>

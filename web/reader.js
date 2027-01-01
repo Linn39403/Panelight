@@ -15,7 +15,7 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const canPan = () => maxPanX > 0.5 || maxPanY > 0.5;
 
 if (/Mac|iPhone|iPad/.test(navigator.platform)) {
-  for (const hint of document.querySelectorAll("#helpDialog dt")) {
+  for (const hint of document.querySelectorAll("#helpDialog dt, .menu-row .kbd")) {
     hint.textContent = hint.textContent.replaceAll("Ctrl+", "Cmd+");
   }
   for (const node of document.querySelectorAll("[title*='Ctrl+']")) {
@@ -37,7 +37,7 @@ function crop(node, [l,t,r,b], w, h, factor = 1, widthOnly = false) {
 function thumbnail(box, i) {
   const button = document.createElement("button");
   button.setAttribute("aria-label", "Panel " + (i+1));
-  button.innerHTML = '<div><img alt=""></div><span>' + (i+1) + '</span>';
+  button.innerHTML = '<div><img alt="" decoding="async"></div><span>' + (i+1) + '</span>';
   button.querySelector("img").src = art.firstChild.src;
   button.onclick = () => jump(number, {index:i, full:false});
   el("thumbs").append(button);
@@ -375,7 +375,7 @@ function openComic(input, next = []) {
   clearAhead();
   const id = library.key(input), state = initial(id);
   const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
-  const worker = new Worker("worker.js?v=10",{type:"module"});
+  const worker = new Worker("worker.js?v=11",{type:"module"});
   read({worker,id,name,next},state.number || 1,state,input);
 }
 function openFiles(list, folder = false) {
@@ -557,10 +557,11 @@ try {
 function settings() {
   const tools = el("smallTools");
   tools.replaceChildren();
+  el("menuEdit").disabled = !panels?.length;
   // Offer any controls outside the compact phone layout here as well.
-  for (const id of ["openFolder","focus","direction","edit","bookmarks","bookmark","fit","back","volume"]) {
+  for (const id of ["focus","direction","bookmark","fit","back","volume"]) {
     const control = el(id);
-    if (control.offsetWidth || (control.hidden && id !== "edit")) continue;
+    if (control.offsetWidth || control.hidden) continue;
     const button = control.cloneNode(true);
     button.removeAttribute("id");
     button.hidden = false;
@@ -571,6 +572,12 @@ function settings() {
   }
   el("settingsDialog").showModal();
 }
+el("settingsDialog").onclick = e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  if (e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
+    e.currentTarget.close();
+  }
+};
 for (const button of document.querySelectorAll("[data-close]")) {
   button.onclick = () => button.closest("dialog").close();
 }
@@ -602,12 +609,15 @@ el("importEditsFile").onchange = e => {
     notice(count ? "Imported panel edits for " + count + (count === 1 ? " page." : " pages.") : "Cleared saved panel edits.");
   }).catch(err => notice(err?.message || "Could not import panel edits."));
 };
+const closeMenuThen = fn => () => { el("settingsDialog").close(); fn(); };
 const actions = {
-  home:()=>modal(library.home), sidebarToggle:toggleSidebar, open:()=>el("file").click(), openFolder:()=>el("folder").click(),
+  home:()=>modal(library.home), sidebarToggle:toggleSidebar,
+  open:closeMenuThen(()=>el("file").click()), openFolder:closeMenuThen(()=>el("folder").click()),
+  menuEdit:closeMenuThen(()=>modal(editor.open)), menuBookmarks:closeMenuThen(()=>modal(library.bookmarks)),
   guided:()=>select(index), full:()=>select(index,true), focus:focusMode, exit:focusMode,
   direction:changeDirection, settings:()=>modal(settings),
-  exportEdits, importEdits:()=>el("importEditsFile").click(),
-  help:()=>{el("settingsDialog").close(); el("helpDialog").showModal();},
+  exportEdits, importEdits:closeMenuThen(()=>el("importEditsFile").click()),
+  help:closeMenuThen(()=>el("helpDialog").showModal()),
   panelTab:()=>sidebar(false), pageTab:()=>sidebar(true),
   bookmark:library.toggleBookmark, bookmarks:()=>modal(library.bookmarks),
   edit:()=>modal(editor.open), back, volume:nextVolume, preview:previews.toggle,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Matched the web reader to desktop with the `Guided | Page` toggle order and the single top-right `…` live menu popover (transparent backdrop); added network-first HTML updates in `sw.js`, per-book worker panel-box caching, a JPEG alpha-scan fast path, and async image decoding.
 - Redesigned the desktop and web Settings UI with full-width shortcut rows, uniform color swatch chips, a Night Ink pill switch, and a fixed-height Comfort Reset control; fixed circular magnifier clipping near panel/page edges with a 48 px edge hover margin.
 - AI panel detection now snaps matching panel crops to Lite's pixel-exact paper/frame boundaries so edge dialogue and borders stay intact while preserving AI-only detections.
 - Added per-comic AI/Lite detector memory, Night Ink (invert) mode (`I`) on desktop and web, remembered desktop window size and sidebar state, Home search/filter with a completed (`100% ✓`) badge and up to 36 recent comics, and web Full-page parity for Spread (`S`), Cover offset (`Shift+S`), and vertical Scroll (`V`).

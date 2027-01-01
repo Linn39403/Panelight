@@ -1,7 +1,14 @@
 import init, { Comic, panels, rtlPanels } from "./lite.js?v=8";
 
-let file, files, book, pdf, total, current, ahead;
+const MAX_PANEL_CACHE = 512;
+let file, files, book, pdf, total, current, ahead, panelCache = new Map();
 const reader = new FileReaderSync();
+
+async function isJpeg(blob) {
+  if (blob.type === "image/jpeg") return true;
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  return head.length === 2 && head[0] === 0xff && head[1] === 0xd8;
+}
 
 // Rust seeks through the local File without copying the whole comic into Wasm.
 self.readLocal = (offset, bytes) => {
@@ -16,13 +23,26 @@ function boxes(bounds) {
   return result;
 }
 
-async function readPage(blob, thumbnail = false) {
+async function readPage(blob, thumbnail = false, pageNum = 0) {
+  const cached = !thumbnail && pageNum ? panelCache.get(pageNum) : null;
+  if (cached && !cached.needsReencode) return {blob, ...cached.layout};
   if (!blob.size || blob.size > 64 * 1024 * 1024) throw Error("Choose an image up to 64 MiB.");
   const bitmap = await createImageBitmap(blob);
   try {
     const { width, height } = bitmap;
     const longest = Math.max(width, height);
     if (longest > 16384 || width * height > 48000000) throw Error("This image exceeds the 48 MP or 16,384 pixel limit.");
+    if (cached) {
+      const outScale = Math.min(1, 2048 / longest);
+      const cw = Math.max(1, Math.round(width * outScale)), ch = Math.max(1, Math.round(height * outScale));
+      const canvas = new OffscreenCanvas(cw, ch);
+      const ctx = canvas.getContext("2d", {alpha:false});
+      ctx.fillStyle = "white";
+      ctx.fillRect(0,0,cw,ch);
+      ctx.drawImage(bitmap,0,0,cw,ch);
+      blob = await canvas.convertToBlob({type:"image/jpeg",quality:0.94});
+      return {blob, ...cached.layout};
+    }
     const scale = Math.min(1, (thumbnail ? 192 : 1024) / longest);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     const canvas = new OffscreenCanvas(w, h);
@@ -33,24 +53,33 @@ async function readPage(blob, thumbnail = false) {
       ctx.drawImage(bitmap,0,0,w,h);
       return canvas.convertToBlob({type:"image/jpeg", quality:0.78});
     }
-    const ctx = canvas.getContext("2d");
+    const jpeg = await isJpeg(blob);
+    const ctx = canvas.getContext("2d", {alpha:!jpeg});
     ctx.drawImage(bitmap,0,0,w,h);
     const data = ctx.getImageData(0,0,w,h).data;
     let hasAlpha = false;
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i+3];
-      if (a < 255) {
-        hasAlpha = true;
-        const inv = 255 - a;
-        data[i] = (data[i] * a + 255 * inv + 127) / 255 | 0;
-        data[i+1] = (data[i+1] * a + 255 * inv + 127) / 255 | 0;
-        data[i+2] = (data[i+2] * a + 255 * inv + 127) / 255 | 0;
-        data[i+3] = 255;
+    if (!jpeg) {
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i+3];
+        if (a < 255) {
+          hasAlpha = true;
+          const inv = 255 - a;
+          data[i] = (data[i] * a + 255 * inv + 127) / 255 | 0;
+          data[i+1] = (data[i+1] * a + 255 * inv + 127) / 255 | 0;
+          data[i+2] = (data[i+2] * a + 255 * inv + 127) / 255 | 0;
+          data[i+3] = 255;
+        }
       }
     }
     const bounds = panels(w, h, data);
     const reversed = boxes(rtlPanels(bounds));
-    if (longest > 2048 || hasAlpha) {
+    const layout = {page:[0,0,w,h], panels:boxes(bounds), reversed};
+    const needsReencode = longest > 2048 || hasAlpha;
+    if (pageNum) {
+      if (panelCache.size >= MAX_PANEL_CACHE) panelCache.delete(panelCache.keys().next().value);
+      panelCache.set(pageNum, {layout, needsReencode});
+    }
+    if (needsReencode) {
       const outScale = Math.min(1, 2048 / longest);
       canvas.width = Math.max(1, Math.round(width * outScale));
       canvas.height = Math.max(1, Math.round(height * outScale));
@@ -59,7 +88,7 @@ async function readPage(blob, thumbnail = false) {
       ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
       blob = await canvas.convertToBlob({type:"image/jpeg",quality:0.94});
     }
-    return {blob, page:[0,0,w,h], panels:boxes(bounds), reversed};
+    return {blob, ...layout};
   } finally {
     bitmap.close();
   }
@@ -78,7 +107,7 @@ async function image(number, thumbnail = false) {
 }
 
 async function load(number) {
-  return {...await readPage(await image(number)), number, total};
+  return {...await readPage(await image(number), false, number), number, total};
 }
 
 async function handle(data) {
@@ -97,6 +126,7 @@ async function handle(data) {
   let number = data.number ?? 1;
   try {
     if (data.file || data.files) {
+      panelCache.clear();
       await init({module_or_path:new URL("./lite_bg.wasm?v=8", import.meta.url)});
       file = data.file;
       files = data.files;
