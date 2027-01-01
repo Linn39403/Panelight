@@ -1,0 +1,241 @@
+"""Native input smoke test, only on disposable GitHub-hosted desktops."""
+import ctypes
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from bench import OUT
+
+LINUX = sys.platform == "linux"
+MAC = sys.platform == "darwin"
+
+
+def wait(predicate, label, app, seconds=20):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(f"Reader exited during {label}")
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.1)
+    raise TimeoutError(label)
+
+
+def xdo(*args):
+    return subprocess.check_output(["xdotool", *map(str, args)], text=True, timeout=5).strip()
+
+
+class Desktop:
+    def __init__(self, app):
+        self.app = app
+        if LINUX:
+            self.window = xdo("search", "--onlyvisible", "--name", "Panelight").splitlines()[-1]
+            xdo("windowfocus", self.window)
+            geometry = dict(line.split("=") for line in
+                            xdo("getwindowgeometry", "--shell", self.window).splitlines())
+            self.rect = [int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]
+        elif MAC:
+            import Quartz as q
+            from AppKit import NSRunningApplication
+            NSRunningApplication.runningApplicationWithProcessIdentifier_(app.pid).activateWithOptions_(2)
+            bounds = next(w["kCGWindowBounds"] for w in q.CGWindowListCopyWindowInfo(1, 0)
+                          if w["kCGWindowOwnerPID"] == app.pid and w["kCGWindowLayer"] == 0)
+            self.rect = [int(bounds[k]) for k in ("X", "Y", "Width", "Height")]
+        else:
+            import ctypes.wintypes as win
+            user = ctypes.windll.user32
+            self.window = user.FindWindowW(None, "Panelight " + os.environ["GUI_EDITION"])
+            owner = win.DWORD()
+            user.GetWindowThreadProcessId(self.window, ctypes.byref(owner))
+            if owner.value != app.pid:
+                raise RuntimeError("Cannot locate packaged reader window")
+            user.SetForegroundWindow(self.window)
+            bounds, origin = win.RECT(), win.POINT()
+            user.GetClientRect(self.window, ctypes.byref(bounds))
+            user.ClientToScreen(self.window, ctypes.byref(origin))
+            self.rect = [origin.x, origin.y, bounds.right, bounds.bottom]
+        if not LINUX:
+            import pyautogui
+            self.input = pyautogui
+
+    def focused(self):
+        if LINUX:
+            return xdo("getwindowfocus") == self.window
+        if MAC:
+            from AppKit import NSWorkspace
+            return NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() == self.app.pid
+        return ctypes.windll.user32.GetForegroundWindow() == self.window
+
+    def key(self, key):
+        if key != "escape":
+            wait(self.focused, "focus", self.app, 4)
+        if LINUX:
+            keys = {"right": "Right", "left": "Left", "enter": "Return",
+                    "escape": "Escape", "=": "equal",
+                    "pagedown": "Page_Down", "pageup": "Page_Up"}
+            xdo("key", keys.get(key, key))
+        else:
+            self.input.hotkey(*key.replace("ctrl", "command" if MAC else "ctrl").split("+"))
+        time.sleep(.25)
+
+    def scroll(self, steps, sidebar=False):
+        wait(self.focused, "wheel focus", self.app)
+        x, y, w, h = self.rect
+        point = (x + (65 if sidebar else w // 2), y + h // 2)
+        if LINUX:
+            xdo("mousemove", *point)
+            time.sleep(.2)
+            xdo("click", 4 if steps > 0 else 5)
+        else:
+            self.input.moveTo(*point)
+            self.input.scroll(steps)
+        time.sleep(.4)
+
+    def capture(self):
+        from PIL import ImageGrab
+        x, y, w, h = self.rect
+        return ImageGrab.grab((x + w//3, y + h//4, x + 3*w//4, y + 3*h//4)).convert("RGB")
+
+
+def available():
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("Native input requires a disposable hosted runner")
+    if MAC:
+        import Quartz as q
+        if not q.AXIsProcessTrusted() or not q.CGPreflightScreenCaptureAccess():
+            return "macOS Accessibility or Screen Recording unavailable"
+    if os.name == "nt":
+        user = ctypes.windll.user32
+        user.SetProcessDPIAware()
+        desktop = user.OpenInputDesktop(0, False, 0x100)
+        if not desktop:
+            return "Windows session has no interactive input desktop"
+        user.CloseDesktop(desktop)
+    return None
+
+
+def changed(a, b):
+    from PIL import ImageChops, ImageStat
+    return max(ImageStat.Stat(ImageChops.difference(a, b)).mean) > 5
+
+
+def stop(app):
+    if os.name == "nt":
+        if app.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(app.pid), "/T", "/F"], timeout=10, check=False)
+    else:
+        try:
+            os.killpg(app.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    app.wait(timeout=10)
+
+
+def exercise(exe, sample, profile, edition):
+    reason = available()
+    if reason:
+        return "SKIP " + reason
+    profile.mkdir()
+    os.environ["GUI_EDITION"] = edition
+    env = dict(os.environ, XDG_STATE_HOME=str(profile), XDG_CONFIG_HOME=str(profile / "config"))
+    if os.name == "nt":
+        env.update(GALLIUM_DRIVER="llvmpipe", LIBGL_ALWAYS_SOFTWARE="1")
+    position = profile / "panelight/positions"
+    skips = []
+    for phase in ("initial", "restart", "rtl"):
+        if phase == "rtl":
+            fields = saved.read_text().split()
+            fields[0:4] = ["0", "0", "true", "true"]
+            saved.write_text(" ".join(fields) + "\n")
+        app = subprocess.Popen([exe, sample], cwd=profile, env=env, start_new_session=os.name != "nt")
+        desktop = None
+        try:
+            saved = wait(lambda: next(position.glob("?" * 16), None), "position", app, 60)
+            # A saved file can predate launch. Wait for a visible window and a painted crop too.
+            time.sleep(1)
+            desktop = Desktop(app)
+
+            def at(page, panel):
+                expected = [str(page), str(panel), "true", str(phase == "rtl").lower()]
+                wait(lambda: saved.read_text().split()[:4] == expected, str(expected), app)
+                print(phase, expected, flush=True)
+
+            def painted():
+                shot = desktop.capture()
+                return shot if max(hi - lo for lo, hi in shot.getextrema()) > 80 else None
+
+            frame = wait(painted, "sample pixels", app, 45)
+            if phase == "restart":
+                at(2, 0)
+                wait(lambda: not changed(page_three, desktop.capture()), "restored crop", app)
+                desktop.key("pagedown")
+                at(3, 0)
+                continue
+            at(0, 0)
+            if phase == "rtl":
+                desktop.key("left")
+                at(0, 1)
+                desktop.key("right")
+                at(0, 0)
+                continue
+            desktop.key("right")
+            at(0, 1)
+            wait(lambda: changed(frame, desktop.capture()), "panel change", app)
+            desktop.key("left")
+            at(0, 0)
+            desktop.scroll(-1)
+            at(0, 1)
+            desktop.scroll(1)
+            at(0, 0)
+            if MAC:
+                import Quartz as q
+                event = q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitPixel, 1, -18)
+                q.CGEventPost(q.kCGHIDEventTap, event)
+                at(0, 1)
+                desktop.key("left")
+                at(0, 0)
+            elif os.name == "nt":
+                for _ in range(4):
+                    ctypes.windll.user32.mouse_event(0x800, 0, 0, -30, 0)
+                    time.sleep(.1)
+                at(0, 1)
+                desktop.key("left")
+                at(0, 0)
+            else:
+                skips.append("X11 precise pixel input")
+            desktop.scroll(-1, sidebar=True)
+            at(0, 0)
+            desktop.key("=")
+            wait(lambda: changed(frame, desktop.capture()), "zoom", app)
+            at(0, 0)
+            desktop.key("0")
+            desktop.key("ctrl+g")
+            desktop.key("3")
+            desktop.key("enter")
+            at(2, 0)
+            time.sleep(.5)
+            page_three = desktop.capture()
+            desktop.key("ctrl+o")
+            time.sleep(1.5)
+            if desktop.focused() and not MAC:
+                skips.append("native file chooser unavailable")
+            else:
+                desktop.key("escape")
+                wait(desktop.focused, "dialog return", app)
+            desktop.key("pagedown")
+            at(3, 0)
+            desktop.key("pageup")
+            at(2, 0)
+        except Exception:
+            if desktop and desktop.focused():
+                OUT.mkdir(parents=True, exist_ok=True)
+                desktop.capture().save(OUT / "sample-failure.png")
+            raise
+        finally:
+            stop(app)
+    return "PASS navigation, wheel, sidebar, zoom, jump, restart and RTL. " + (
+        "SKIP " + ", ".join(skips) if skips else "Dialog cancelled.")

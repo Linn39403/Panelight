@@ -385,12 +385,18 @@ mod tests {
             assert_eq!(result.unwrap_err(), "Export cancelled");
             unchanged();
 
-            let result = write_output(format, &out, approve(), None, |sink| {
-                sink.write_entry("first.jpg", b"partial")?;
-                Err("simulated write failure".into())
-            });
-            assert_eq!(result.unwrap_err(), "simulated write failure");
-            unchanged();
+            // Inject destination errors after writing a partial entry without
+            // filling a real filesystem or depending on the runner's privileges.
+            use std::io::ErrorKind::{PermissionDenied, StorageFull};
+            for kind in [PermissionDenied, StorageFull] {
+                let message = std::io::Error::from(kind).to_string();
+                let result = write_output(format, &out, approve(), None, |sink| {
+                    sink.write_entry("first.jpg", b"partial")?;
+                    Err(message.clone())
+                });
+                assert_eq!(result.unwrap_err(), message);
+                unchanged();
+            }
 
             let export = |approved| {
                 export_panels(

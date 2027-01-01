@@ -124,6 +124,12 @@ def check(edition, previous, root):
                                 *[f"- {k} {v}" for k, v in timings.items()]])
 
 
+    if os.getenv("PANELIGHT_GUI") == "1":
+        from desktop_gui import exercise
+        outcome = exercise(exe, sample, root / "gui", edition)
+        publish("gui", dict(report, input_result=outcome), [archive.name, outcome])
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(sys.argv[1], Path(sys.argv[2]), Path(tmp).resolve())

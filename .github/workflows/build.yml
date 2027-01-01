@@ -118,9 +118,18 @@ jobs:
           gh release download v0.5.2 -R Linn39403/Panelight -D target/previous \
             -p "$(basename "${package[0]}")" -p SHA256SUMS
       - name: Test fresh install and upgrade
+        timeout-minutes: 12
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         if: (github.head_ref == 'dev' || inputs.native_mac) && (runner.os != 'macOS' || runner.arch == 'ARM64')
         run: |
+          export PANELIGHT_GUI=1
           cmd=(python3)
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            if [[ "$RUNNER_OS" == Windows ]]; then python -m venv target/gui; source target/gui/Scripts/activate
+            else python3 -m venv target/gui; source target/gui/bin/activate; fi
+            python -m pip install pillow==11.3.0 pyautogui==0.9.54
+          fi
           if [[ "$RUNNER_OS" == Windows ]]; then
             # Hosted Windows has no hardware OpenGL. Only instrument the disposable copies.
             curl -fsSL --retry 3 -o target/mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.1.3/mesa3d-26.1.3-release-msvc.7z
@@ -131,12 +140,13 @@ jobs:
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y libxkbcommon-x11-0 xvfb xauth libgl1-mesa-dri
+            sudo apt-get install -y libxkbcommon-x11-0 xvfb xauth libgl1-mesa-dri xdotool python3-pil zenity dbus-x11
             # Only the namespace setup needs privileges. Drop them before starting X or the reader.
             cmd=(sudo /usr/bin/unshare --net /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)"
                  --init-groups --no-new-privs /usr/bin/env "HOME=$HOME" "PATH=$PATH" "USER=$USER"
                  "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY"
-                 PANELIGHT_OFFLINE_TEST=1 xvfb-run -a python3)
+                 GITHUB_ACTIONS=true "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" PANELIGHT_GUI=1
+                 PANELIGHT_OFFLINE_TEST=1 xvfb-run -a dbus-run-session -- /usr/bin/python3)
           fi
           "${cmd[@]}" scripts/check_package.py "${{ matrix.edition }}" target/previous
       - name: Score layouts and time the reader
