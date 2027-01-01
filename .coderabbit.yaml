@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "assertive"
+  request_changes_workflow: true
+  high_level_summary: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_filters:
+    - "!Cargo.lock"
+    - "!dist/**"
+    - "!assets/sample/**"
+    - "!docs/RAM.csv"
+  path_instructions:
+    - path: "src/**/*.rs"
+      instructions: >-
+        Panelight is a Linux-first offline Rust comic reader with Lite and AI editions.
+        Ensure Lite remains completely independent of ONNX Runtime (gate AI code behind `#[cfg(feature = "ai")]`).
+        Keep archive I/O and panel detection off the UI thread, bound queued work and caches, and preserve instant panel changes across Linux, Windows, and macOS.
+    - path: "web/**"
+      instructions: >-
+        Keep the offline web PWA zero-upload and aligned with desktop controls.
+        Ensure cache-busting query versions in web/index.html, web/reader.js, web/worker.js, and web/sw.js stay in sync when web assets change.
