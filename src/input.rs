@@ -56,6 +56,7 @@ impl Reader {
                             ),
                             ("Tab / P", "Toggle sidebar / Switch Panels & Pages"),
                             ("F / F11", "Focus mode / Fullscreen"),
+                            ("I", "Night Ink (invert)"),
                             (jump_key.as_str(), "Preview strip / Jump to page"),
                             ("Backspace", "Return after jump"),
                             (bookmark_key.as_str(), "Toggle / show bookmarks"),
@@ -151,6 +152,11 @@ impl Reader {
         }
         if once(ctx, Key::F, Modifiers::NONE) {
             self.toggle_focus();
+            return;
+        }
+        if once(ctx, Key::I, Modifiers::NONE) {
+            self.settings.invert = !self.settings.invert;
+            self.apply_invert(ctx);
             return;
         }
         if once(ctx, Key::B, Modifiers::COMMAND) {

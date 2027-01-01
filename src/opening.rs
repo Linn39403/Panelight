@@ -26,6 +26,7 @@ struct Prepared {
     path: PathBuf,
     title: String,
     position: Position,
+    ai: bool,
     progress: Progress,
     bookmarks: std::io::Result<Vec<Position>>,
     layouts: std::io::Result<progress::Layouts>,
@@ -38,7 +39,9 @@ impl Prepared {
     fn read(
         ctx: Context,
         path: &Path,
-        ai: bool,
+        ai_available: bool,
+        default_ai: bool,
+        invert: bool,
         default_rtl: bool,
         cancelled: &AtomicBool,
     ) -> Result<Self, String> {
@@ -66,12 +69,18 @@ impl Prepared {
             panel: 0,
             rtl: rtl_default,
             guided: true,
+            ai: None,
         });
         position.page = position.page.min(book.len() - 1);
+        let ai = if ai_available {
+            position.ai.unwrap_or(default_ai)
+        } else {
+            false
+        };
 
         // Wait here, never in the UI. Full-page readers can start before detection.
         let mut book = previews::OpenBook::new(book, ctx);
-        book.request(position.page, Resolution::Base, ai);
+        book.request(position.page, Resolution::Base, ai, invert);
         let first = loop {
             let (_, _, page) = book.pages.recv().map_err(|_| "Page loader stopped")?;
             // Retain the one-job limit until an already-started detector is done.
@@ -88,6 +97,7 @@ impl Prepared {
             path: path.to_owned(),
             title,
             position,
+            ai,
             progress,
             bookmarks,
             layouts,
@@ -106,7 +116,13 @@ impl Opening {
         self.target = None;
     }
 
-    fn poll(&mut self, ctx: &Context, ai: bool) -> Option<Result<Prepared, String>> {
+    fn poll(
+        &mut self,
+        ctx: &Context,
+        ai_available: bool,
+        default_ai: bool,
+        invert: bool,
+    ) -> Option<Result<Prepared, String>> {
         if let Some(job) = &self.job {
             let result = match job.result.try_recv() {
                 Ok(result) => result,
@@ -128,7 +144,15 @@ impl Opening {
         let flag = cancelled.clone();
         self.job = Some(Job { cancelled, result });
         std::thread::spawn(move || {
-            let prepared = Prepared::read(ctx.clone(), &path, ai, default_rtl, &flag);
+            let prepared = Prepared::read(
+                ctx.clone(),
+                &path,
+                ai_available,
+                default_ai,
+                invert,
+                default_rtl,
+                &flag,
+            );
             let _ = send.send(prepared);
             ctx.request_repaint();
         });
@@ -151,7 +175,10 @@ impl Reader {
     }
 
     pub(super) fn poll_open(&mut self, ctx: &Context) {
-        let Some(result) = self.opening.poll(ctx, self.ai) else {
+        let Some(result) = self
+            .opening
+            .poll(ctx, self.ai_available, self.ai, self.settings.invert)
+        else {
             return;
         };
         let ready = match result {
@@ -177,6 +204,7 @@ impl Reader {
         self.panel = ready.position.panel;
         self.rtl = ready.position.rtl;
         self.guided = ready.position.guided;
+        self.ai = ready.ai;
         self.reveal_page = true;
         self.reveal_panel = true;
         self.title = ready.title;

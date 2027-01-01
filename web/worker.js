@@ -126,7 +126,10 @@ async function handle(data) {
   }
   // Only keep the next prepared page. Report failures only if the reader turns to it.
   if (number < total) {
-    try { ahead = await load(number+1); } catch { /* Retry on demand. */ }
+    try {
+      ahead = await load(number+1);
+      self.postMessage({ahead: {blob: ahead.blob, page: ahead.page, number: ahead.number}});
+    } catch { /* Retry on demand. */ }
   }
 }
 

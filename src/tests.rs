@@ -3,6 +3,9 @@ use super::*;
 fn fixture(ctx: &Context) -> Reader {
     let mut reader = Reader::new();
     reader.ai = false;
+    reader.sidebar_open = true;
+    reader.settings.invert = false;
+    reader.last_invert = false;
     let book = Book::open(std::path::Path::new("tests/fixtures/pages.cbr")).unwrap();
     reader.book = Some(previews::OpenBook::new(book, ctx.clone()));
     reader.load(ctx, 0, false);
@@ -55,6 +58,7 @@ fn bookmark_restores_direction_and_clamps_ready_or_pending_panels() {
         panel: 4,
         rtl: true,
         guided: true,
+        ai: None,
     };
     reader.visit_bookmark(&ctx, mark);
     assert_eq!((reader.page, reader.panel), (1, 1));
@@ -73,6 +77,7 @@ fn bookmark_restores_direction_and_clamps_ready_or_pending_panels() {
             guided: false,
             rtl: false,
             panel: 0,
+            ai: None,
         },
     );
     assert!(!reader.guided && !reader.rtl);
@@ -1004,4 +1009,109 @@ fn open_book_panel_cache_and_ai_toggle_re_request_cleanly() {
     assert!(reader.book.as_ref().unwrap().loading);
     settle(&mut reader);
     assert_eq!(reader.current.panels, page0_panels);
+}
+
+#[test]
+fn night_ink_key_toggles_invert_and_preserves_uninverted_panel_detection() {
+    let ctx = Context::default();
+    let mut reader = Reader::new();
+    reader.ai = false;
+    reader.settings.invert = false;
+    reader.last_invert = false;
+
+    // Two distinct dark panels on light paper so Lite detects 2 panels on uninverted pixels.
+    let mut img = image::RgbImage::from_pixel(240, 200, image::Rgb([240, 240, 240]));
+    for y in 20..180 {
+        for x in 20..100 {
+            img.put_pixel(x, y, image::Rgb([20, 20, 20]));
+        }
+        for x in 140..220 {
+            img.put_pixel(x, y, image::Rgb([20, 20, 20]));
+        }
+    }
+    let path = std::env::temp_dir().join(format!("panelight-invert-{}.bmp", std::process::id()));
+    img.save(&path).unwrap();
+
+    let book = Book::Images(vec![path.clone()]);
+    reader.book = Some(previews::OpenBook::new(book, ctx.clone()));
+    reader.load(&ctx, 0, false);
+
+    let settle = |reader: &mut Reader| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while reader.book.as_ref().unwrap().loading || !reader.current.ready() {
+            reader.receive();
+            assert!(std::time::Instant::now() < deadline, "page load timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let sample_corner = |id: TextureId| -> Option<[u8; 3]> {
+        let out = ctx.run_ui(RawInput::default(), |_| {});
+        let mut found = None;
+        for (tex_id, deltas) in &out.textures_delta.set {
+            if *tex_id == id {
+                for delta in deltas {
+                    let ImageData::Color(color) = &delta.image;
+                    let px = color.pixels[0];
+                    found = Some([px.r(), px.g(), px.b()]);
+                }
+            }
+        }
+        out.drop_without_applying_deltas();
+        found
+    };
+
+    settle(&mut reader);
+    let panels_normal = reader.current.panels.clone();
+    assert_eq!(panels_normal.len(), 2);
+    let normal_id = reader.current.texture.as_ref().unwrap().id();
+    assert_eq!(sample_corner(normal_id), Some([240, 240, 240]));
+
+    // Press Key::I to enable Night Ink (invert).
+    let mut input = RawInput::default();
+    input.events.push(Event::Key {
+        key: Key::I,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
+        .drop_without_applying_deltas();
+    assert!(reader.settings.invert);
+    assert!(reader.last_invert);
+    assert!(reader.current.texture.is_none());
+    assert!(reader.current.panels.is_empty());
+    assert!(reader.book.as_ref().unwrap().loading);
+
+    settle(&mut reader);
+    assert_eq!(reader.current.panels, panels_normal);
+    let inverted_id = reader.current.texture.as_ref().unwrap().id();
+    assert_eq!(sample_corner(inverted_id), Some([15, 15, 15]));
+
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn per_comic_ai_position_tracks_availability_and_ignores_ai_in_same_place() {
+    let ctx = Context::default();
+    let mut reader = fixture(&ctx);
+    reader.current.texture = Some(previews::texture(&ctx, &image::RgbImage::new(20, 20)));
+    reader.current.panels = vec![[0, 0, 20, 20]];
+    reader.ai_available = false;
+    reader.ai = false;
+    let p_none = reader.position().unwrap();
+    assert_eq!(p_none.ai, None);
+
+    reader.ai_available = true;
+    reader.ai = false;
+    let p_lite = reader.position().unwrap();
+    assert_eq!(p_lite.ai, Some(false));
+
+    reader.ai = true;
+    let p_ai = reader.position().unwrap();
+    assert_eq!(p_ai.ai, Some(true));
+
+    assert!(p_none.same_place(p_lite));
+    assert!(p_lite.same_place(p_ai));
+    assert_ne!(p_lite, p_ai);
 }

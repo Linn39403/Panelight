@@ -10,15 +10,13 @@ A lightweight Rust comic reader that detects panels and guides you through them 
 
 ![Panelight Lite showing the first panel of Last Train to Orbit and five panel thumbnails](docs/screenshots/reader.png)
 
-## Reading
+## What makes Panelight different
 
-- Open CBZ, CBR, CB7, CBT, image-based EPUB, PDF, images or folders.
-- Move with the arrow keys or mouse wheel in either reading direction. Hold **Space** to see the full page.
-- Press **T** for page previews, **F** for focus mode or **B** to bookmark.
-- Press **Backspace** to return after a jump. Ctrl+wheel zooms toward the pointer.
-- Press **E** to split, merge or reorder panels. Corrections stay on your device.
-- See progress on recent covers and click to resume. Press **N** at the end to find the next volume.
-- Press **Z** for a circular magnifier that follows your pointer. Sharper detail loads on demand.
+- **Two offline panel detectors**: Fast CPU gutter detection (**Lite**) or local RF-DETR (**AI**) that protects shared speech balloons and snaps to crisp panel borders. Switch live per comic—Panelight remembers your choice.
+- **Guided, Spread, or Scroll**: Step panel-by-panel (`Space` / arrows / wheel, hold `Space` to peek), or switch to full-page **Spread** (`S`, `Shift+S` cover offset) and continuous **Scroll** (`V`) in LTR or RTL.
+- **Built-in panel editor & e-reader export**: Press **E** to resize, add, delete, split, merge, or reorder panels with undo/redo. Share `.panelight.json` edits between desktop and web, or export cropped panels as a CBZ for e-readers.
+- **Reading comfort & adaptive detail**: **Night Ink** invert (`I`), dim/warmth tint, custom backgrounds, and a circular magnifier (`Z`) that loads sharper detail on demand while keeping RAM bounded.
+- **All your formats, completely offline**: CBZ, CBR, CB7, CBT, EPUB (`<spine>` & RTL), PDF, images, and folders—with `ComicInfo.xml` metadata, filterable recent covers, bookmarks (`B`), page previews (`T`), and next volume (`N`).
 
 ## Run on Linux
 

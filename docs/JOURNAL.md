@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AI panel detection now snaps matching panel crops to Lite's pixel-exact paper/frame boundaries so edge dialogue and borders stay intact while preserving AI-only detections.
+- Added per-comic AI/Lite detector memory, Night Ink (invert) mode (`I`) on desktop and web, remembered desktop window size and sidebar state, Home search/filter with a completed (`100% ✓`) badge and up to 36 recent comics, and web Full-page parity for Spread (`S`), Cover offset (`Shift+S`), and vertical Scroll (`V`).
 - Fixed AI shared-balloon merging to also handle touching or slightly overlapping model boxes and narrow speech balloons flanked by adjacent balloon outlines.
 - Combined the desktop Settings gear into the single top-right `…` (**Menu & settings**) button on both Home and the reader, holding file/reader actions, reading background, reading comfort (Dim/Warmth), Shortcuts (`?`), and the edition/version (the web reader keeps its single gear button).
 - Added panel editor drag-resize handles, Add/Delete panel, and Undo/Redo (Ctrl/Cmd+Z, Shift+Z/Y) on desktop and web; desktop Spread cover offset (Shift+S / Cover), live AI/Lite detector toggle in the AI edition, and a per-book panel-box session cache; macOS Open With document associations in `Info.plist`; and web JSON edit export/import with proportional resolution scaling.

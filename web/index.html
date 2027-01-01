@@ -8,7 +8,7 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=11">
+  <link rel="stylesheet" href="reader.css?v=12">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=5">
   <link rel="stylesheet" href="editor.css?v=5">
@@ -16,7 +16,7 @@
   <script defer src="preview.js?v=6"></script>
   <script defer src="library.js?v=9"></script>
   <script defer src="editor.js?v=5"></script>
-  <script defer src="reader.js?v=13"></script>
+  <script defer src="reader.js?v=14"></script>
 </head>
 <body>
   <header>
@@ -64,7 +64,7 @@
     <div id="pageThumbs" hidden></div>
   </nav>
   <main id="stage" aria-label="Comic reader">
-    <div id="art"><img alt="Last Train to Orbit" draggable="false"><div id="outline" hidden></div></div>
+    <div id="art"><img alt="Last Train to Orbit" draggable="false"><img id="nextImg" alt="" draggable="false" hidden><div id="outline" hidden></div></div>
     <div id="tintOverlay" aria-hidden="true"></div>
     <div id="focusProgress" aria-hidden="true"><div></div></div>
     <div id="glass" hidden><img alt="" draggable="false"></div>
@@ -90,6 +90,11 @@
       <output id="count" aria-live="polite" title="Current panel"></output>
       <button id="next" aria-label="Next panel" title="Next panel">›</button>
     </div>
+    <div class="fullModes" role="group" aria-label="Full page modes">
+      <button id="spread" title="Two-page spread · S" aria-keyshortcuts="S">Spread</button>
+      <button id="coverOffset" hidden title="Show first page alone (shift spread) · Shift+S" aria-keyshortcuts="Shift+S">Cover</button>
+      <button id="scrollMode" title="Continuous vertical scroll · V" aria-keyshortcuts="V">Scroll</button>
+    </div>
     <div class="zoom">
       <button id="lens" title="Circular magnifier · Z or middle-click" aria-keyshortcuts="Z">Lens</button>
       <button id="minus" aria-label="Zoom out" title="Zoom out · −">−</button>
@@ -113,6 +118,7 @@
     <div class="comfort">
       <label>Dim <input type="range" id="dimRange" min="0" max="65" value="0"> <span id="dimVal">0%</span></label>
       <label>Warmth <input type="range" id="warmRange" min="0" max="35" value="0"> <span id="warmVal">0%</span></label>
+      <label><input type="checkbox" id="invertToggle"> Night Ink (invert)</label>
       <button id="resetTint" hidden>Reset tint</button>
     </div>
     <h3>Panel edits</h3>
@@ -134,6 +140,8 @@
       <dt>← → or wheel</dt><dd>Step through the comic</dd>
       <dt>Space</dt><dd>Tap to advance, hold to peek</dd>
       <dt>G · F</dt><dd>Switch views · Focus</dd>
+      <dt>S · Shift+S · V</dt><dd>Spread · Cover offset · Vertical scroll (Full page)</dd>
+      <dt>I</dt><dd>Night Ink (invert colors)</dd>
       <dt>Esc</dt><dd>Close the current tool or return to Full page</dd>
       <dt>Tab · P · T</dt><dd>Toggle sidebar · Switch tab · Preview strip</dd>
       <dt>↑ ↓</dt><dd>Pan vertically when zoomed</dd>

@@ -118,7 +118,6 @@ fn scale(v: u32, from: u32, to: u32) -> u32 {
 #[cfg(feature = "ai")]
 fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rect> {
     let mut panels = finish(gray, size, boxes);
-    let mut gutter_boxes = None;
     let (w, h) = size;
     let (tw, th) = gray.dimensions();
     panels.dedup_by(|right, left| {
@@ -140,23 +139,27 @@ fn finish_model(gray: &GrayImage, size: (u32, u32), boxes: Vec<Rect>) -> Vec<Rec
         if !shared_balloon(gray, row, scale(a, w, tw), scale(z, w, tw)) {
             return false;
         }
-        // A tight model box can shave off the first letter at the outer edge.
-        // Use Lite's paper boundaries when they describe this same pair.
-        let joined = [l, t.min(y), r, b.max(v)];
-        let tolerance = (r - l).min(joined[3] - joined[1]) / 20;
-        *left = gutter_boxes
-            .get_or_insert_with(|| gutters(gray, size))
-            .iter()
-            .copied()
-            .find(|bounds| {
-                bounds
-                    .iter()
-                    .zip(joined)
-                    .all(|(&u, v)| u.abs_diff(v) <= tolerance)
-            })
-            .unwrap_or(joined);
+        *left = [l, t.min(y), r, b.max(v)];
         true
     });
+    // Snap model boxes that match a Lite panel to its pixel-exact boundaries
+    // so RF-DETR never shaves off text lines or frame borders, leaving AI-only
+    // panels (where Lite didn't find a matching frame) untouched.
+    let lite = finish(gray, size, gutters(gray, size));
+    if lite.len() > 1 {
+        for panel in &mut panels {
+            let [l, t, r, b] = *panel;
+            let tolerance = (r - l).min(b - t) / 15;
+            if let Some(&bounds) = lite.iter().find(|bounds| {
+                bounds
+                    .iter()
+                    .zip(*panel)
+                    .all(|(&u, v)| u.abs_diff(v) <= tolerance)
+            }) {
+                *panel = bounds;
+            }
+        }
+    }
     panels
 }
 
@@ -978,6 +981,29 @@ mod tests {
 
     #[cfg(feature = "ai")]
     #[test]
+    fn model_boxes_snap_to_lite_without_dropping_ai_only_panels() {
+        // Two left panels are joined by a solid bar so Lite sees them as one,
+        // while the right panel is cleanly separated by a white gutter.
+        let page = GrayImage::from_fn(660, 400, |x, y| {
+            let left = (20..200).contains(&x) && (40..360).contains(&y);
+            let mid = (220..440).contains(&x) && (40..360).contains(&y);
+            let bar = (195..225).contains(&x) && (170..190).contains(&y);
+            let right = (460..640).contains(&x) && (40..360).contains(&y);
+            image::Luma([if left || mid || bar || right { 20 } else { 255 }])
+        });
+        let size = (660, 400);
+        let lite = detect_gray(&page, size);
+        assert_eq!(lite, [[20, 40, 440, 360], [460, 40, 640, 360]]);
+
+        let ai_only_left = [24, 44, 198, 356];
+        let ai_only_mid = [222, 42, 438, 358];
+        let clipped_right = [466, 48, 634, 350];
+        let snapped = finish_model(&page, size, vec![ai_only_left, ai_only_mid, clipped_right]);
+        assert_eq!(snapped, [ai_only_left, ai_only_mid, [460, 40, 640, 360]]);
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
     fn single_model_hit_requires_confidence_and_page_coverage() {
         let page = RgbImage::new(600, 800);
         let hit = |width, height, logit| {
@@ -1029,7 +1055,7 @@ mod tests {
             let mut panels = infer(&image, &model).unwrap();
             order(&mut panels, false);
             assert_eq!(panels.len(), 5);
-            assert_eq!(detect(&image, true).unwrap(), panels);
+            assert_eq!(detect(&image, true).unwrap(), expected);
             for (actual, target) in panels.iter().flatten().zip(expected.iter().flatten()) {
                 assert!(actual.abs_diff(*target) < 30);
             }

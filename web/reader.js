@@ -6,7 +6,9 @@ let page, panels, automatic, normalOrder, reverseOrder, buttons;
 let book, pending, imageUrl, number = 1, total = 1, beforeJump;
 let index = 0, full = phone.matches, rtl = false, showingPages = false;
 let zoom = 1, fitWidth = false, sidebarOpen = true, x = 0, y = 0, maxPanX = 0, maxPanY = 0, drag, peek = false, timer, lastWheel = -Infinity;
-let dim = 0, warmth = 0;
+let dim = 0, warmth = 0, invert = false;
+let spread = false, spreadOffset = false, scrollMode = false, aheadPage = null, aheadUrl = null;
+let scrollPage1Span = 0, scrollFirstH = 0, pendingScrollBottom = false;
 let lens = false, diameter = 320, power = 2, pointer;
 const pressed = (id, on) => el(id).setAttribute("aria-pressed", on);
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -42,15 +44,83 @@ function thumbnail(box, i) {
   return button;
 }
 
+function clearAhead() {
+  if (aheadUrl) { URL.revokeObjectURL(aheadUrl); aheadUrl = null; }
+  aheadPage = null;
+}
+function setSampleAhead() {
+  clearAhead();
+  if (!book && number < samplePages.length) {
+    const next = samplePages[number];
+    aheadPage = {url: next.src, page: next.page, number: number + 1};
+  }
+}
+function showingSpread() {
+  return full && !peek && spread && !(spreadOffset && number === 1) &&
+    aheadPage?.number === number + 1 &&
+    page[2] <= page[3] * 1.2 && aheadPage.page[2] <= aheadPage.page[3] * 1.2;
+}
+function showingScroll() {
+  return full && !peek && scrollMode && aheadPage?.number === number + 1;
+}
+
 function draw() {
   const pad = stage.clientWidth < 700 ? 16 : 48;
   const w = Math.max(1, stage.clientWidth-pad), h = Math.max(1, stage.clientHeight-pad);
-  const box = full || peek ? page : panels[index];
-  const k = crop(art, box, w, h, peek ? 1 : zoom, !peek && fitWidth);
+  const mainImg = art.firstElementChild, nextImg = el("nextImg");
   const edgePad = zoom > 1 ? [w * 0.2, h * 0.2] : [0, 0];
+  let k;
+  scrollPage1Span = 0;
+  scrollFirstH = 0;
+  if (showingSpread()) {
+    const gap = 4, [, , w1, h1] = page, [, , w2, h2] = aheadPage.page;
+    const r1 = w1 / h1, r2 = w2 / h2, rSum = r1 + r2;
+    const availW = Math.max(1, w - gap);
+    const dispH = (fitWidth ? availW / rSum : Math.min(availW / rSum, h)) * zoom;
+    const dw1 = dispH * r1, dw2 = dispH * r2;
+    const totalW = dw1 + gap + dw2, totalH = dispH;
+    k = dispH / h1;
+    art.style.width = totalW + "px";
+    art.style.height = totalH + "px";
+    Object.assign(mainImg.style, {left: (rtl ? dw2 + gap : 0) + "px", top: "0px", width: dw1 + "px", height: totalH + "px"});
+    Object.assign(nextImg.style, {left: (rtl ? 0 : dw1 + gap) + "px", top: "0px", width: dw2 + "px", height: totalH + "px"});
+    if (nextImg.getAttribute("src") !== aheadPage.url) nextImg.src = aheadPage.url;
+    nextImg.hidden = false;
+    maxPanX = Math.max(0, (totalW - w) / 2) + Math.min(edgePad[0], totalW / 2);
+    maxPanY = Math.max(0, (totalH - h) / 2) + Math.min(edgePad[1], totalH / 2);
+  } else if (showingScroll()) {
+    const gap = 2, [, , w1, h1] = page, [, , w2, h2] = aheadPage.page;
+    const dw = (fitWidth ? w : Math.min(w, h * (w1 / h1))) * zoom;
+    const dh1 = dw * (h1 / w1), dh2 = dw * (h2 / w2);
+    const totalW = dw, totalH = dh1 + gap + dh2;
+    k = dw / w1;
+    scrollFirstH = dh1;
+    scrollPage1Span = dh1 + gap;
+    art.style.width = totalW + "px";
+    art.style.height = totalH + "px";
+    Object.assign(mainImg.style, {left: "0px", top: "0px", width: dw + "px", height: dh1 + "px"});
+    Object.assign(nextImg.style, {left: "0px", top: (dh1 + gap) + "px", width: dw + "px", height: dh2 + "px"});
+    if (nextImg.getAttribute("src") !== aheadPage.url) nextImg.src = aheadPage.url;
+    nextImg.hidden = false;
+    maxPanX = Math.max(0, (totalW - w) / 2) + Math.min(edgePad[0], totalW / 2);
+    maxPanY = Math.max(0, (totalH - h) / 2);
+  } else {
+    nextImg.hidden = true;
+    if (!aheadPage) nextImg.removeAttribute("src");
+    const box = full || peek ? page : panels[index];
+    k = crop(art, box, w, h, peek ? 1 : zoom, !peek && fitWidth);
+    if (!peek) {
+      const boxH = (box[3] - box[1]) * k;
+      scrollFirstH = boxH;
+      maxPanX = Math.max(0, ((box[2]-box[0])*k-w)/2) + Math.min(edgePad[0], (box[2]-box[0])*k/2);
+      maxPanY = Math.max(0, (boxH-h)/2) + (full && scrollMode ? 0 : Math.min(edgePad[1], boxH/2));
+    }
+  }
   if (!peek) {
-    maxPanX = Math.max(0, ((box[2]-box[0])*k-w)/2) + Math.min(edgePad[0], (box[2]-box[0])*k/2);
-    maxPanY = Math.max(0, ((box[3]-box[1])*k-h)/2) + Math.min(edgePad[1], (box[3]-box[1])*k/2);
+    if (pendingScrollBottom) {
+      pendingScrollBottom = false;
+      y = maxPanY - Math.max(0, scrollFirstH - h);
+    }
     x = clamp(x, -maxPanX, maxPanX);
     y = clamp(y, -maxPanY, maxPanY);
   }
@@ -97,28 +167,34 @@ function adjustLens(step, magnify) {
 
 function render() {
   draw();
+  const isSpread = showingSpread();
+  const pageLabel = isSpread ? number + "–" + (number + 1) + " / " + total : number + " / " + total;
   buttons.forEach((button,i) => button.setAttribute("aria-current", !full && i === index));
   pressed("guided",!full);
   pressed("full",full);
+  pressed("spread",spread);
+  pressed("coverOffset",spreadOffset);
+  el("coverOffset").hidden = !spread;
+  pressed("scrollMode",scrollMode);
   document.body.classList.toggle("full",full);
   el("direction").textContent = rtl ? "RTL" : "LTR";
   el("prev").disabled = number === 1 && (full || index === 0);
-  el("next").disabled = number === total && (full || index === panels.length-1);
-  el("count").textContent = full ? number + " / " + total : (index+1) + " / " + panels.length;
+  el("next").disabled = (isSpread ? number + 1 >= total : number === total) && (full || index === panels.length-1);
+  el("count").textContent = full ? pageLabel : (index+1) + " / " + panels.length;
   el("scale").value = Math.round(zoom*100) + "%";
   el("minus").disabled = zoom <= 0.25;
   el("plus").disabled = zoom >= 8;
-  el("jump").textContent = number + " / " + total;
+  el("jump").textContent = pageLabel;
   const scrub = el("scrubber");
   scrub.hidden = total <= 1;
   scrub.dir = rtl ? "rtl" : "ltr";
   scrub.max = total;
   scrub.value = number;
   const fp = el("focusProgress").firstElementChild;
-  const frac = !full && panels.length ? (index + 1) / panels.length : 1;
+  const frac = !full && panels.length ? (index + 1) / panels.length : isSpread ? 2 : 1;
   fp.style.width = Math.min(100, ((number - 1 + frac) / total) * 100) + "%";
   el("pagePrev").disabled = number === 1;
-  el("pageNext").disabled = number === total;
+  el("pageNext").disabled = isSpread ? number + 1 >= total : number === total;
   el("back").hidden = !beforeJump;
   el("volume").hidden = !(book?.next?.length && el("next").disabled);
   library.render();
@@ -152,6 +228,19 @@ function select(i, showPage = false) {
 }
 function step(delta) {
   if (pending || peek) return;
+  if (full && spread) {
+    if (delta > 0) {
+      if (showingSpread()) {
+        if (number + 1 < total) turn(number + 2, {full:true});
+      } else {
+        turn(number + 1, {full:true});
+      }
+    } else if (delta < 0 && number > 1) {
+      const stride = (spreadOffset && number === 2) ? 1 : 2;
+      turn(Math.max(1, number - stride), {full:true});
+    }
+    return;
+  }
   const next = index + delta;
   if (full || next < 0 || next >= panels.length) turn(number + delta, {last:delta < 0 && !full});
   else select(next);
@@ -193,8 +282,9 @@ function restoreView(state) {
   panels = library.getEdits(number) || automatic;
   index = state.last ? panels.length-1 : clamp(state.index ?? 0,0,panels.length-1);
   zoom = state.zoom ?? zoom;
+  pendingScrollBottom = !!state.scrollBottom;
   x = state.x ?? 0;
-  y = state.y ?? (fitWidth ? 1e9 : 0);
+  y = state.y ?? (fitWidth || (full && scrollMode) ? 1e9 : 0);
   el("thumbs").replaceChildren();
   buttons = panels.map(thumbnail);
   render();
@@ -210,6 +300,8 @@ function showPage(data, state) {
   if (imageUrl) URL.revokeObjectURL(imageUrl);
   imageUrl = data.blob && URL.createObjectURL(data.blob);
   ({page,panels:normalOrder,reversed:reverseOrder,number,total} = data);
+  if (!book) setSampleAhead();
+  else if (aheadPage?.number !== number + 1) clearAhead();
   art.firstChild.src = imageUrl || data.src;
   if (lens) glass.firstChild.src = art.firstChild.src;
   document.title = book ? "Panelight Lite" : "Last Train to Orbit · Panelight Lite";
@@ -244,6 +336,15 @@ function read(source,target,state,input) {
       if (source === book) previews.receive(data);
       return;
     }
+    if (data.ahead) {
+      if (source === book && data.ahead.number === number + 1) {
+        clearAhead();
+        aheadUrl = URL.createObjectURL(data.ahead.blob);
+        aheadPage = {url: aheadUrl, page: data.ahead.page, number: data.ahead.number};
+        if (full && (spread || scrollMode)) render();
+      }
+      return;
+    }
     if (source !== pending || (!input && target !== data.number)) return;
     if (data.error) return fail(data.error);
     if (input) {
@@ -271,9 +372,10 @@ function openComic(input, next = []) {
   if (!input) return;
   dismiss();
   previews.close();
+  clearAhead();
   const id = library.key(input), state = initial(id);
   const name = Array.isArray(input) ? input[0].webkitRelativePath?.split("/")[0] || input[0].name : input.name;
-  const worker = new Worker("worker.js?v=9",{type:"module"});
+  const worker = new Worker("worker.js?v=10",{type:"module"});
   read({worker,id,name,next},state.number || 1,state,input);
 }
 function openFiles(list, folder = false) {
@@ -297,6 +399,7 @@ function showSample(n,state) {
 function sample() {
   dismiss();
   previews.reset();
+  clearAhead();
   book?.worker.terminate();
   pending = book = null;
   const state = initial("sample");
@@ -315,7 +418,7 @@ window.ondrop = e => {
 };
 
 function panelAt(point) {
-  const bounds = art.getBoundingClientRect();
+  const bounds = art.firstElementChild.getBoundingClientRect();
   const px = page[2] * (point.clientX-bounds.left)/bounds.width;
   const py = page[3] * (point.clientY-bounds.top)/bounds.height;
   return panels.findIndex(([l,t,r,b]) => l <= px && px < r && t <= py && py < b);
@@ -355,6 +458,26 @@ function changeDirection() {
 }
 function fit() { fitWidth = false; x = y = 0; setZoom(1); }
 function setFitWidth() { fitWidth = true; x = 0; y = 1e9; setZoom(1); }
+function toggleSpread() {
+  if (!full) return;
+  spread = !spread;
+  if (spread) { scrollMode = false; fitWidth = false; }
+  x = y = 0;
+  zoom = 1;
+  render();
+}
+function toggleCoverOffset() {
+  if (!full || !spread) return;
+  spreadOffset = !spreadOffset;
+  x = y = 0;
+  render();
+}
+function toggleScrollMode() {
+  if (!full) return;
+  scrollMode = !scrollMode;
+  if (scrollMode) { spread = false; setFitWidth(); }
+  else fit();
+}
 function toggleSidebar() {
   sidebarOpen = !sidebarOpen;
   document.body.classList.toggle("no-sidebar", !sidebarOpen);
@@ -366,22 +489,31 @@ function applyTint() {
   if (dim > 0) layers.push(`rgba(0,0,0,${dim})`);
   if (warmth > 0) layers.push(`rgba(255,168,64,${warmth})`);
   el("tintOverlay").style.background = layers.length ? layers.map(c => `linear-gradient(${c},${c})`).join(",") : "none";
+  document.body.classList.toggle("invert", invert);
   el("dimRange").value = Math.round(dim * 100);
   el("dimVal").textContent = Math.round(dim * 100) + "%";
   el("warmRange").value = Math.round(warmth * 100);
   el("warmVal").textContent = Math.round(warmth * 100) + "%";
-  el("resetTint").hidden = !(dim > 0 || warmth > 0);
-  try { localStorage.setItem("panelight.tint", `${dim.toFixed(2)} ${warmth.toFixed(2)}`); } catch {}
+  el("invertToggle").checked = invert;
+  el("resetTint").hidden = !(dim > 0 || warmth > 0 || invert);
+  try {
+    localStorage.setItem("panelight.tint", `${dim.toFixed(2)} ${warmth.toFixed(2)}`);
+    localStorage.setItem("panelight.invert", invert ? "1" : "0");
+  } catch {}
 }
 el("dimRange").oninput = e => { dim = Number(e.target.value) / 100; applyTint(); };
 el("warmRange").oninput = e => { warmth = Number(e.target.value) / 100; applyTint(); };
-el("resetTint").onclick = () => { dim = 0; warmth = 0; applyTint(); };
+el("invertToggle").onchange = e => { invert = e.target.checked; applyTint(); };
+el("resetTint").onclick = () => { dim = 0; warmth = 0; invert = false; applyTint(); };
 try {
+  const savedInvert = localStorage.getItem("panelight.invert");
   const savedTint = localStorage.getItem("panelight.tint");
+  if (savedInvert === "1") invert = true;
   if (savedTint) {
     const [d, w] = savedTint.split(/\s+/).map(Number);
-    if (Number.isFinite(d) && Number.isFinite(w)) { dim = clamp(d, 0, 0.65); warmth = clamp(w, 0, 0.35); applyTint(); }
+    if (Number.isFinite(d) && Number.isFinite(w)) { dim = clamp(d, 0, 0.65); warmth = clamp(w, 0, 0.35); }
   }
+  if (savedTint || savedInvert === "1") applyTint();
 } catch {}
 el("scrubber").oninput = e => {
   const n = Number(e.target.value);
@@ -463,6 +595,7 @@ const actions = {
   panelTab:()=>sidebar(false), pageTab:()=>sidebar(true),
   bookmark:library.toggleBookmark, bookmarks:()=>modal(library.bookmarks),
   edit:()=>modal(editor.open), back, volume:nextVolume, preview:previews.toggle,
+  spread:toggleSpread, coverOffset:toggleCoverOffset, scrollMode:toggleScrollMode,
   pagePrev:()=>turn(number-1),pageNext:()=>turn(number+1),jump:()=>modal(pageEntry),
   prev:()=>step(-1),next:()=>step(1),lens:toggleLens,fit,
   plus:()=>setZoom(zoom*1.25),minus:()=>setZoom(zoom/1.25),dismiss
@@ -484,6 +617,25 @@ scale.onkeydown = e => {
 stage.onwheel = e => {
   e.preventDefault();
   if (peek || !el("previewBar").hidden) return;
+  if (full && scrollMode && !lens && !(e.ctrlKey || e.metaKey)) {
+    if (!e.deltaY) return;
+    y -= e.deltaY;
+    if (e.deltaY > 0 && (y < -maxPanY || (showingScroll() && maxPanY - y >= scrollPage1Span))) {
+      if (number < total && !pending && e.timeStamp - lastWheel > 120) {
+        lastWheel = e.timeStamp;
+        turn(number + 1, {full:true, y:1e9});
+        return;
+      }
+    } else if (e.deltaY < 0 && y > maxPanY) {
+      if (number > 1 && !pending && e.timeStamp - lastWheel > 120) {
+        lastWheel = e.timeStamp;
+        turn(number - 1, {full:true, scrollBottom:true});
+        return;
+      }
+    }
+    draw();
+    return;
+  }
   const delta = Math.sign(e.deltaY || (e.shiftKey && e.deltaX));
   if (!delta) return;
   if (lens) adjustLens(-delta,e.shiftKey);
@@ -539,6 +691,14 @@ stage.onpointerup = e => {
   if (!canPan() && Math.abs(dx) > Math.max(45, Math.abs(dy))) step((dx < 0) !== rtl ? 1 : -1);
   else if (Math.hypot(dx,dy) < 6) {
     if (full) {
+      const nextImg = el("nextImg");
+      if (!nextImg.hidden) {
+        const nb = nextImg.getBoundingClientRect();
+        if (e.clientX >= nb.left && e.clientX <= nb.right && e.clientY >= nb.top && e.clientY <= nb.bottom) {
+          turn(number + 1, {full:true});
+          return;
+        }
+      }
       enteredPanelAt = e.timeStamp;
       select(panelAt(e));
     } else if (!el("exit").hidden || e.pointerType === "touch") {
@@ -596,6 +756,8 @@ window.onkeydown = e => {
     arrowright:()=>{ if (maxPanX <= 0.5 || !panX(-120)) (rtl ? actions.prev : actions.next)(); },
     arrowleft:()=>{ if (maxPanX <= 0.5 || !panX(120)) (rtl ? actions.next : actions.prev)(); },
     g:()=>select(index,!full),f:focusMode,p:()=>sidebar(!showingPages),
+    s:()=>{if(!full)return;if(e.shiftKey)toggleCoverOffset();else toggleSpread();},
+    v:toggleScrollMode,i:()=>{invert=!invert;applyTint();},
     b:actions.bookmark,e:actions.edit,n:nextVolume,backspace:back,
     escape:()=>{if(lens)toggleLens();else if(!el("exit").hidden)focusMode();else select(index,true);},
     z:toggleLens,"[":()=>lens && adjustLens(-1),"]":()=>lens && adjustLens(1),
