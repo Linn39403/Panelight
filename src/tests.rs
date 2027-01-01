@@ -1044,27 +1044,25 @@ fn night_ink_key_toggles_invert_and_preserves_uninverted_panel_detection() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    let sample_corner = |id: TextureId| -> Option<[u8; 3]> {
-        let out = ctx.run_ui(RawInput::default(), |_| {});
-        let mut found = None;
+    let mut uploaded = std::collections::HashMap::<TextureId, [u8; 3]>::new();
+    let collect = |uploaded: &mut std::collections::HashMap<TextureId, [u8; 3]>,
+                   out: egui::FullOutput| {
         for (tex_id, deltas) in &out.textures_delta.set {
-            if *tex_id == id {
-                for delta in deltas {
-                    let ImageData::Color(color) = &delta.image;
-                    let px = color.pixels[0];
-                    found = Some([px.r(), px.g(), px.b()]);
-                }
+            for delta in deltas {
+                let ImageData::Color(color) = &delta.image;
+                let px = color.pixels[0];
+                uploaded.insert(*tex_id, [px.r(), px.g(), px.b()]);
             }
         }
         out.drop_without_applying_deltas();
-        found
     };
 
     settle(&mut reader);
     let panels_normal = reader.current.panels.clone();
     assert_eq!(panels_normal.len(), 2);
     let normal_id = reader.current.texture.as_ref().unwrap().id();
-    assert_eq!(sample_corner(normal_id), Some([240, 240, 240]));
+    collect(&mut uploaded, ctx.run_ui(RawInput::default(), |_| {}));
+    assert_eq!(uploaded.get(&normal_id).copied(), Some([240, 240, 240]));
 
     // Press Key::I to enable Night Ink (invert).
     let mut input = RawInput::default();
@@ -1075,8 +1073,7 @@ fn night_ink_key_toggles_invert_and_preserves_uninverted_panel_detection() {
         repeat: false,
         modifiers: Modifiers::NONE,
     });
-    ctx.run_ui(input, |ui| reader.keys(ui.ctx()))
-        .drop_without_applying_deltas();
+    collect(&mut uploaded, ctx.run_ui(input, |ui| reader.keys(ui.ctx())));
     assert!(reader.settings.invert);
     assert!(reader.last_invert);
     assert!(reader.current.texture.is_none());
@@ -1086,7 +1083,8 @@ fn night_ink_key_toggles_invert_and_preserves_uninverted_panel_detection() {
     settle(&mut reader);
     assert_eq!(reader.current.panels, panels_normal);
     let inverted_id = reader.current.texture.as_ref().unwrap().id();
-    assert_eq!(sample_corner(inverted_id), Some([15, 15, 15]));
+    collect(&mut uploaded, ctx.run_ui(RawInput::default(), |_| {}));
+    assert_eq!(uploaded.get(&inverted_id).copied(), Some([15, 15, 15]));
 
     std::fs::remove_file(path).unwrap();
 }
