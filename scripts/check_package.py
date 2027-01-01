@@ -47,17 +47,19 @@ def launch(exe, book, profile, edition, upgrade=False, monitor=False):
     state = profile / "state"
     config = profile / "config"
     env = dict(os.environ, XDG_STATE_HOME=str(state), XDG_CONFIG_HOME=str(config))
+    if os.name == "nt" and env.get("PANELIGHT_TEST_MESA") == "1":
+        env.update(GALLIUM_DRIVER="llvmpipe", LIBGL_ALWAYS_SOFTWARE="1")
     profile.mkdir(exist_ok=True)
     expected = ["0", "1" if upgrade else "0", "true", "false"]
     if edition == "AI":
         expected.append("true")
     start = time.monotonic()
-    app = subprocess.Popen([exe, book], cwd=profile, env=env)
+    app = subprocess.Popen([exe, book], cwd=profile, env=env, stdout=sys.stdout, stderr=sys.stderr)
     try:
         found = {}
         while time.monotonic() - start < 90:
             if app.poll() is not None:
-                raise RuntimeError(f"{exe.name} exited early ({app.returncode})")
+                raise RuntimeError(f"{exe.name} exited early ({app.returncode:#x})")
             for path in (state / "panelight/positions").glob("?" * 16):
                 try:
                     fields = path.read_text().split()
