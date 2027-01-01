@@ -200,7 +200,9 @@ fn write_output(
             return Err("Destination changed during export. Choose the file again.".into());
         }
         // A portable rename cannot compare file identities atomically.
-        // Keep the check adjacent to publication and retain the open handles.
+        // Windows requires closing the check handles before replacement.
+        drop(current);
+        drop(original);
         staged.persist(out)
     } else {
         staged.persist_noclobber(out)
