@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, "${{ inputs.native_mac && 'macos-26' || 'macos-15-intel' }}"]
+        os: [ubuntu-24.04, windows-2025, "${{ (inputs.native_mac || github.head_ref == 'dev') && 'macos-26' || 'macos-15-intel' }}"]
         edition: [Lite, AI]
     defaults:
       run:
@@ -108,6 +108,33 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Get previous release for upgrade test
+        if: (github.head_ref == 'dev' || inputs.native_mac) && (runner.os != 'macOS' || runner.arch == 'ARM64')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          package=(dist/Panelight-*)
+          gh release download v0.5.2 -R Linn39403/Panelight -D target/previous \
+            -p "$(basename "${package[0]}")" -p SHA256SUMS
+      - name: Test fresh install and upgrade
+        if: (github.head_ref == 'dev' || inputs.native_mac) && (runner.os != 'macOS' || runner.arch == 'ARM64')
+        run: |
+          cmd=(python3)
+          if [[ "$RUNNER_OS" == Windows ]]; then cmd=(python); fi
+          if [[ "$RUNNER_OS" == Linux ]]; then cmd=(xvfb-run -a python3); fi
+          "${cmd[@]}" scripts/check_package.py "${{ matrix.edition }}" target/previous
+      - name: Score layouts and time the reader
+        if: "!cancelled() && runner.os == 'Linux' && (github.head_ref == 'dev' || inputs.native_mac)"
+        run: |
+          python3 scripts/test_bench.py
+          python3 scripts/bench.py "${{ matrix.edition }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: "!cancelled() && (github.head_ref == 'dev' || inputs.native_mac)"
+        with:
+          name: validation-${{ runner.os }}-${{ matrix.edition }}
+          path: target/validation
+          retention-days: 90
 
   release-quality:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
