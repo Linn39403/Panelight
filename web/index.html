@@ -8,7 +8,7 @@
   <meta name="description" content="Read your own comics in Panelight Lite. Guided panels, bookmarks, page previews and a circular magnifier. Files stay on your device.">
   <title>Panelight Lite</title>
   <link rel="icon" href="panelight.svg">
-  <link rel="stylesheet" href="reader.css?v=12">
+  <link rel="stylesheet" href="reader.css?v=13">
   <link rel="stylesheet" href="preview.css?v=4">
   <link rel="stylesheet" href="library.css?v=5">
   <link rel="stylesheet" href="editor.css?v=5">
@@ -16,7 +16,7 @@
   <script defer src="preview.js?v=6"></script>
   <script defer src="library.js?v=9"></script>
   <script defer src="editor.js?v=5"></script>
-  <script defer src="reader.js?v=14"></script>
+  <script defer src="reader.js?v=15"></script>
 </head>
 <body>
   <header>
@@ -111,27 +111,54 @@
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <button data-close aria-label="Close settings">×</button>
     <h2 id="settingsTitle">Settings</h2>
-    <h3>Reading background</h3>
-    <div id="swatches"></div>
-    <label class="custom"><input type="color" id="customColor"> Custom color</label>
-    <h3>Reading comfort</h3>
-    <div class="comfort">
-      <label>Dim <input type="range" id="dimRange" min="0" max="65" value="0"> <span id="dimVal">0%</span></label>
-      <label>Warmth <input type="range" id="warmRange" min="0" max="35" value="0"> <span id="warmVal">0%</span></label>
-      <label><input type="checkbox" id="invertToggle"> Night Ink (invert)</label>
-      <button id="resetTint" hidden>Reset tint</button>
+    <h3 class="settings-section">Appearance</h3>
+    <div class="swatch-row">
+      <div id="swatches" role="group" aria-label="Reading background presets"></div>
+      <label class="custom-chip" title="Custom background color">
+        <input type="color" id="customColor" aria-label="Custom background color">
+        <span aria-hidden="true">+</span>
+      </label>
     </div>
-    <h3>Panel edits</h3>
+    <hr class="settings-sep">
+    <div class="settings-head">
+      <h3 class="settings-section">Comfort</h3>
+      <button id="resetTint" hidden>Reset</button>
+    </div>
+    <div class="comfort">
+      <div class="comfort-item">
+        <div class="comfort-label"><label for="dimRange">Dim</label><span id="dimVal">0%</span></div>
+        <input type="range" id="dimRange" min="0" max="65" value="0">
+      </div>
+      <div class="comfort-item">
+        <div class="comfort-label"><label for="warmRange">Warmth</label><span id="warmVal">0%</span></div>
+        <input type="range" id="warmRange" min="0" max="35" value="0">
+      </div>
+      <label class="switch-row" for="invertToggle" title="Invert page colors for dark reading · I">
+        <span>Night Ink</span>
+        <span class="switch-meta">
+          <span class="switch-hint" aria-hidden="true">I</span>
+          <span class="pill-switch">
+            <input type="checkbox" id="invertToggle" role="switch">
+            <span class="pill-track" aria-hidden="true"></span>
+          </span>
+        </span>
+      </label>
+    </div>
+    <hr class="settings-sep">
+    <h3 class="settings-section">Panel edits</h3>
     <input type="file" hidden id="importEditsFile" accept=".json,application/json">
-    <div style="display:flex;gap:7px;flex-wrap:wrap">
+    <div class="edit-io">
       <button id="exportEdits">Export edits</button>
       <button id="importEdits">Import edits</button>
     </div>
     <div id="smallTools"></div>
-    <button id="help">Reader shortcuts (?)</button>
-    <p>Files stay on this device. Reopen the same file to resume. Bookmarks and panel edits are saved in this browser.</p>
-    <p><a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener">Get the desktop app ↗</a> · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
-    <p><small>Panelight Lite {{VERSION}}</small></p>
+    <hr class="settings-sep">
+    <div class="settings-footer">
+      <button id="help">Shortcuts (?)</button>
+      <small>Panelight Lite {{VERSION}}</small>
+    </div>
+    <p class="settings-note">Files stay on this device. Reopen the same file to resume. Bookmarks and panel edits are saved in this browser.</p>
+    <p class="settings-note"><a href="https://github.com/Linn39403/Panelight/releases/latest" target="_blank" rel="noopener">Get the desktop app ↗</a> · <a href="licenses.txt" target="_blank" rel="noopener">Licenses</a></p>
   </dialog>
   <dialog id="helpDialog" aria-labelledby="title">
     <button data-close aria-label="Close shortcuts">×</button>

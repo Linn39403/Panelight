@@ -492,8 +492,10 @@ function applyTint() {
   document.body.classList.toggle("invert", invert);
   el("dimRange").value = Math.round(dim * 100);
   el("dimVal").textContent = Math.round(dim * 100) + "%";
+  el("dimVal").classList.toggle("active", dim > 0);
   el("warmRange").value = Math.round(warmth * 100);
   el("warmVal").textContent = Math.round(warmth * 100) + "%";
+  el("warmVal").classList.toggle("active", warmth > 0);
   el("invertToggle").checked = invert;
   el("resetTint").hidden = !(dim > 0 || warmth > 0 || invert);
   try {
@@ -519,25 +521,39 @@ el("scrubber").oninput = e => {
   const n = Number(e.target.value);
   if (n !== number) jump(n);
 };
+function chipInk(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 140 ? "#101218" : "#f6f7fa";
+}
 function background(color) {
   document.documentElement.style.setProperty("--reading",color);
   el("customColor").value = color;
-  for (const btn of el("swatches").children) btn.setAttribute("aria-pressed",btn.dataset.color===color);
+  let preset = false;
+  for (const btn of el("swatches").children) {
+    const match = btn.dataset.color === color.toLowerCase();
+    btn.setAttribute("aria-pressed", match);
+    if (match) preset = true;
+  }
+  const chip = el("customColor").parentElement;
+  chip.style.setProperty("--chip-bg", color);
+  chip.style.setProperty("--chip-fg", chipInk(color));
+  chip.dataset.active = String(!preset);
   try { localStorage.setItem("panelight.background",color); } catch {}
 }
 for (const [label,color] of Object.entries({"Black":"#000000","Ink":"#0e1015","Dark gray":"#3a3a3a","Sepia":"#e8d8ba","White":"#ffffff"})) {
   const button = document.createElement("button");
-  button.textContent = label;
+  button.title = label;
+  button.setAttribute("aria-label", label);
   button.dataset.color = button.style.background = color;
-  if (["Sepia","White"].includes(label)) button.style.color = "#101218";
   button.onclick = () => background(color);
   el("swatches").append(button);
 }
 el("customColor").oninput = e => background(e.target.value);
 try {
   const saved = localStorage.getItem("panelight.background");
-  if (/^#[a-f0-9]{6}$/i.test(saved)) background(saved);
-} catch {}
+  background(/^#[a-f0-9]{6}$/i.test(saved) ? saved : "#0e1015");
+} catch { background("#0e1015"); }
 function settings() {
   const tools = el("smallTools");
   tools.replaceChildren();

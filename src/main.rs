@@ -694,6 +694,42 @@ fn icon_button(ui: &mut Ui, label: &str, paint: impl FnOnce(&Painter, Pos2, Colo
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+pub(crate) fn section_label(ui: &mut Ui, title: &str) {
+    ui.add_space(2.);
+    ui.label(RichText::new(title).size(11.).color(MUTED).strong());
+    ui.add_space(2.);
+}
+
+fn menu_row(ui: &mut Ui, label: &str, shortcut: &str, tooltip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    let style = ui.style().interact(&response);
+    ui.painter().rect_filled(rect, 6, style.weak_bg_fill);
+    ui.painter().text(
+        pos2(rect.left() + 10., rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.5),
+        Color32::WHITE,
+    );
+    if !shortcut.is_empty() {
+        ui.painter().text(
+            pos2(rect.right() - 10., rect.center().y),
+            Align2::RIGHT_CENTER,
+            shortcut,
+            FontId::proportional(12.),
+            MUTED,
+        );
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let response = if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    };
+    response.clicked()
+}
+
 fn segmented(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     Frame::NONE
         .fill(INK)
@@ -823,7 +859,7 @@ impl Reader {
                     }
                 })
                 .on_hover_text("Menu & settings");
-                let max_height = (ui.ctx().content_rect().height() - 80.).max(260.);
+                let max_height = (ui.ctx().content_rect().height() - 88.).max(260.);
                 Popup::from_toggle_button_response(&more)
                     .align(RectAlign::BOTTOM_END)
                     .gap(6.)
@@ -832,103 +868,129 @@ impl Reader {
                         ScrollArea::vertical()
                             .max_height(max_height)
                             .show(ui, |ui| {
-                                ui.set_min_width(170.);
+                                ui.set_width(276.);
+                                ui.spacing_mut().item_spacing.y = 4.;
                                 if self.book.is_some() {
-                                    if ui
-                                        .button(format!("Open file…   {cmd}+O"))
-                                        .on_hover_text("Open a comic archive, PDF or image")
-                                        .clicked()
-                                    {
+                                    if menu_row(
+                                        ui,
+                                        "Open file…",
+                                        &format!("{cmd}+O"),
+                                        "Open a comic archive, PDF or image",
+                                    ) {
                                         self.choose(Action::OpenFile);
                                         ui.close();
                                     }
-                                    if ui
-                                        .button(format!("Open folder…   {cmd}+Shift+O"))
-                                        .on_hover_text("Open a folder of comic images")
-                                        .clicked()
-                                    {
+                                    if menu_row(
+                                        ui,
+                                        "Open folder…",
+                                        &format!("{cmd}+Shift+O"),
+                                        "Open a folder of comic images",
+                                    ) {
                                         self.choose(Action::OpenFolder);
                                         ui.close();
                                     }
                                     ui.separator();
+                                    section_label(ui, "READING");
                                     if !self.current.panels.is_empty()
-                                        && ui
-                                            .button("Edit panels   E")
-                                            .on_hover_text("Split, merge or reorder panels")
-                                            .clicked()
+                                        && menu_row(
+                                            ui,
+                                            "Edit panels",
+                                            "E",
+                                            "Split, merge or reorder panels",
+                                        )
                                     {
                                         self.begin_edit();
                                         ui.close();
                                     }
-                                    if ui
-                                        .button(format!("Bookmarks   {cmd}+B"))
-                                        .on_hover_text("Show saved bookmarks")
-                                        .clicked()
-                                    {
+                                    if menu_row(
+                                        ui,
+                                        "Bookmarks",
+                                        &format!("{cmd}+B"),
+                                        "Show saved bookmarks",
+                                    ) {
                                         self.open_bookmarks();
                                         ui.close();
                                     }
                                     if self.ai_available {
                                         let label = if self.ai {
-                                            "Switch to Lite detection"
+                                            "Switch to Lite"
                                         } else {
-                                            "Switch to AI detection"
+                                            "Switch to AI"
                                         };
-                                        if ui
-                                            .button(label)
-                                            .on_hover_text(
-                                                "Toggle between AI and Lite panel detection",
-                                            )
-                                            .clicked()
-                                        {
+                                        if menu_row(
+                                            ui,
+                                            label,
+                                            "",
+                                            "Toggle between AI and Lite panel detection",
+                                        ) {
                                             self.toggle_ai(ui.ctx());
                                             ui.close();
                                         }
                                     }
-                                    ui.separator();
-                                    if ui
-                                        .button("Export panel edits…")
-                                        .on_hover_text("Save custom panel crops to a JSON file")
-                                        .clicked()
-                                    {
-                                        self.choose(Action::ExportEdits);
-                                        ui.close();
-                                    }
-                                    if ui
-                                        .button("Export panels as CBZ…")
-                                        .on_hover_text(
+                                    ui.add_space(2.);
+                                    CollapsingHeader::new(
+                                        RichText::new("Export & import")
+                                            .size(13.)
+                                            .color(Color32::from_gray(220)),
+                                    )
+                                    .id_salt("export-import")
+                                    .show(ui, |ui| {
+                                        if menu_row(
+                                            ui,
+                                            "Export panel edits…",
+                                            "",
+                                            "Save custom panel crops to a JSON file",
+                                        ) {
+                                            self.choose(Action::ExportEdits);
+                                            ui.close();
+                                        }
+                                        if menu_row(
+                                            ui,
+                                            "Export panels as CBZ…",
+                                            "",
                                             "Save all detected/edited panels as a CBZ for e-readers",
-                                        )
-                                        .clicked()
-                                    {
-                                        self.choose(Action::ExportCbz);
-                                        ui.close();
-                                    }
-                                    if ui
-                                        .button("Import panel edits…")
-                                        .on_hover_text("Load custom panel crops from a JSON file")
-                                        .clicked()
-                                    {
-                                        self.choose(Action::ImportEdits);
-                                        ui.close();
-                                    }
+                                        ) {
+                                            self.choose(Action::ExportCbz);
+                                            ui.close();
+                                        }
+                                        if menu_row(
+                                            ui,
+                                            "Import panel edits…",
+                                            "",
+                                            "Load custom panel crops from a JSON file",
+                                        ) {
+                                            self.choose(Action::ImportEdits);
+                                            ui.close();
+                                        }
+                                    });
                                     ui.separator();
                                 }
                                 self.settings.controls(ui);
                                 ui.separator();
-                                if ui
-                                    .button("Shortcuts   ?")
-                                    .on_hover_text("Show all keyboard shortcuts")
-                                    .clicked()
-                                {
-                                    self.help_open = true;
-                                    ui.close();
-                                }
-                                ui.label(
-                                    RichText::new(format!("{APP_NAME} {VERSION}"))
-                                        .color(MUTED)
-                                        .size(12.),
-                                );
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            Button::new(
+                                                RichText::new("Shortcuts")
+                                                    .size(12.5)
+                                                    .color(Color32::from_gray(225)),
+                                            )
+                                            .corner_radius(5),
+                                        )
+                                        .on_hover_text("Show all keyboard shortcuts · ?")
+                                        .clicked()
+                                    {
+                                        self.help_open = true;
+                                        ui.close();
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{APP_NAME} · {VERSION}"))
+                                                .color(MUTED)
+                                                .size(12.),
+                                        );
+                                    });
+                                });
                             });
                     });
                 if let Err(e) = self.settings.persist(ui.ctx()) {
