@@ -50,7 +50,16 @@ class Desktop:
         elif MAC:
             import Quartz as q
             from AppKit import NSRunningApplication
-            NSRunningApplication.runningApplicationWithProcessIdentifier_(app.pid).activateWithOptions_(2)
+
+            def activate():
+                running = NSRunningApplication.runningApplicationWithProcessIdentifier_(app.pid)
+                if running is None:
+                    return None
+                running.activateWithOptions_(2)
+                return running
+
+            wait(activate, "Mac application", app)
+
             def window_bounds():
                 return next((w["kCGWindowBounds"] for w in q.CGWindowListCopyWindowInfo(1, 0)
                              if w["kCGWindowOwnerPID"] == app.pid and w["kCGWindowLayer"] == 0), None)
@@ -93,14 +102,22 @@ class Desktop:
         if LINUX:
             return xdo("getwindowfocus") == self.window
         if MAC:
-            import Quartz as q
-            windows = q.CGWindowListCopyWindowInfo(1, 0)
-            return next((w["kCGWindowOwnerPID"] for w in windows
-                         if w["kCGWindowLayer"] == 0), None) == self.app.pid
+            from AppKit import NSWorkspace
+            running = NSWorkspace.sharedWorkspace().frontmostApplication()
+            return running is not None and running.processIdentifier() == self.app.pid
         return ctypes.windll.user32.GetForegroundWindow() == self.window
+
+    def activate(self):
+        if MAC:
+            from AppKit import NSRunningApplication
+            running = NSRunningApplication.runningApplicationWithProcessIdentifier_(self.app.pid)
+            if running is not None:
+                running.activateWithOptions_(2)
 
     def key(self, key):
         if key != "escape":
+            if MAC and not self.focused():
+                self.activate()
             wait(self.focused, "focus", self.app, 4)
         if LINUX:
             keys = {"right": "Right", "left": "Left", "enter": "Return",
@@ -112,6 +129,8 @@ class Desktop:
         time.sleep(.25)
 
     def scroll(self, steps, sidebar=False):
+        if MAC and not self.focused():
+            self.activate()
         wait(self.focused, "wheel focus", self.app)
         x, y, w, h = self.rect
         point = (x + (65 if sidebar else w // 2), y + h // 2)
