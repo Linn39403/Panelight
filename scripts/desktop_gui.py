@@ -115,9 +115,10 @@ class Desktop:
                 running.activateWithOptions_(2)
 
     def key(self, key):
-        if key != "escape":
-            if MAC and not self.focused():
-                self.activate()
+        if MAC:
+            self.activate()
+            time.sleep(.25)
+        elif key != "escape":
             wait(self.focused, "focus", self.app, 4)
         if LINUX:
             keys = {"right": "Right", "left": "Left", "enter": "Return",
@@ -129,9 +130,11 @@ class Desktop:
         time.sleep(.25)
 
     def scroll(self, steps, sidebar=False):
-        if MAC and not self.focused():
+        if MAC:
             self.activate()
-        wait(self.focused, "wheel focus", self.app)
+            time.sleep(.25)
+        else:
+            wait(self.focused, "wheel focus", self.app)
         x, y, w, h = self.rect
         point = (x + (65 if sidebar else w // 2), y + h // 2)
         if LINUX:
@@ -280,7 +283,11 @@ def exercise(exe, sample, profile, edition):
                 if LINUX:
                     # Bare Xvfb has no window manager to transfer focus back.
                     xdo("windowfocus", desktop.window)
-                wait(desktop.focused, "dialog return", app)
+                elif MAC:
+                    desktop.activate()
+                    time.sleep(.25)
+                else:
+                    wait(desktop.focused, "dialog return", app)
             desktop.key("pagedown")
             at(3, 0)
             time.sleep(.5)
