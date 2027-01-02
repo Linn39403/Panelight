@@ -132,6 +132,8 @@ runs both editions.
 
 ```sh
 python3 scripts/endurance.py Lite
+mkdir -p target/validation/Lite
+cp target/validation/samples.jsonl target/validation/endurance.json target/validation/Lite/
 ./scripts/fetch-model.sh
 python3 scripts/endurance.py AI
 ```

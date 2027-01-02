@@ -23,22 +23,34 @@ def sample(pid):
                 handles=len(list((root / "fd").iterdir())))
 
 
+def events(process, watch, timeout=100):
+    pending = bytearray()
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not watch.select(timeout=remaining):
+            raise TimeoutError(f"No reader progress in {timeout} seconds")
+        chunk = os.read(process.stdout.fileno(), 65536)
+        if not chunk:
+            raise RuntimeError("Reader stopped before checkpoint")
+        pending.extend(chunk)
+        while b"\n" in pending:
+            raw, _, pending = pending.partition(b"\n")
+            line = raw.decode().strip()
+            if line.startswith(("PAGE ", "HOME ", "CHECKPOINT ")):
+                yield line
+                deadline = time.monotonic() + timeout
+
+
 def session(cmd, env, seconds):
     homes = []
     suspended = False
     start = time.monotonic()
     with (OUT / "samples.jsonl").open("w") as log, selectors.DefaultSelector() as watch:
-        process = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, bufsize=0)
+        process = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         try:
             watch.register(process.stdout, selectors.EVENT_READ)
-            while True:
-                if not watch.select(timeout=100):
-                    raise TimeoutError("No reader progress in 100 seconds")
-                line = process.stdout.readline().decode().strip()
-                if not line and process.poll() is not None:
-                    raise RuntimeError(f"Reader stopped before checkpoint ({process.returncode})")
-                if not line.startswith(("PAGE ", "HOME ", "CHECKPOINT ")):
-                    continue
+            for line in events(process, watch):
                 elapsed = time.monotonic() - start
                 stats = sample(process.pid)
                 print(json.dumps(dict(seconds=elapsed, event=line, **stats)), file=log, flush=True)
@@ -50,6 +62,8 @@ def session(cmd, env, seconds):
                     time.sleep(2)
                     process.send_signal(signal.SIGCONT)
                     suspended = True
+                if line.startswith("HOME "):
+                    process.stdin.write(b"sampled\n")
                 if line == "CHECKPOINT 10800":
                     if elapsed < seconds or len(homes) != 120:
                         raise ValueError("Incomplete session")
@@ -57,6 +71,8 @@ def session(cmd, env, seconds):
         finally:
             process.kill()
             process.wait()
+            process.stdin.close()
+            process.stdout.close()
 
 
 def run(edition, seconds):

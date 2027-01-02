@@ -31,6 +31,7 @@ fn settle(reader: &mut Reader, ctx: &Context, width: usize) {
 #[test]
 #[ignore = "four-hour reader session with isolated state"]
 fn session() {
+    println!(); // Terminate any partial libtest banner before reporting events.
     let root = PathBuf::from(env::var_os("PANELIGHT_STRESS").unwrap());
     let state = PathBuf::from(env::var_os("XDG_STATE_HOME").unwrap());
     assert_eq!(state, root.join("state"));
@@ -84,6 +85,10 @@ fn session() {
         ctx.run_ui(RawInput::default(), |ui| reader.show_home(ui))
             .drop_without_applying_deltas();
         println!("HOME {round} {actions}");
+        // Stay at Home until the supervisor has sampled this round.
+        let mut ack = String::new();
+        std::io::stdin().read_line(&mut ack).unwrap();
+        assert_eq!(ack.trim(), "sampled");
     }
     assert!(start.elapsed() >= Duration::from_secs(seconds));
     reader.open(&ctx, books[1].clone());

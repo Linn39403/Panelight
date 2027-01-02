@@ -33,7 +33,16 @@ class Desktop:
     def __init__(self, app, edition):
         self.app = app
         if LINUX:
-            self.window = xdo("search", "--onlyvisible", "--name", "Panelight").splitlines()[-1]
+            def linux_window():
+                try:
+                    matches = xdo("search", "--onlyvisible", "--name", "Panelight").splitlines()
+                except subprocess.CalledProcessError as error:
+                    if error.returncode != 1:
+                        raise
+                    return None
+                return matches[-1] if matches else None
+
+            self.window = wait(linux_window, "Linux window", app)
             xdo("windowfocus", self.window)
             geometry = dict(line.split("=") for line in
                             xdo("getwindowgeometry", "--shell", self.window).splitlines())
@@ -50,11 +59,15 @@ class Desktop:
         else:
             import ctypes.wintypes as win
             user = ctypes.windll.user32
-            self.window = user.FindWindowW(None, "Panelight " + edition)
-            owner = win.DWORD()
-            user.GetWindowThreadProcessId(self.window, ctypes.byref(owner))
-            if owner.value != app.pid:
-                raise RuntimeError("Cannot locate packaged reader window")
+            def windows_window():
+                window = user.FindWindowW(None, "Panelight " + edition)
+                if not window or not user.IsWindowVisible(window):
+                    return None
+                owner = win.DWORD()
+                user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+                return window if owner.value == app.pid else None
+
+            self.window = wait(windows_window, "Windows window", app)
             # Windows cascades new windows. Fit within the work area so the
             # taskbar cannot cover the reader or contaminate captured pixels.
             area = win.RECT()
@@ -179,7 +192,6 @@ def exercise(exe, sample, profile, edition):
         try:
             saved = wait(lambda: next(position.glob("?" * 16), None), "position", app, 60)
             # A saved file can predate launch. Wait for a visible window and a painted crop too.
-            time.sleep(1)
             desktop = Desktop(app, edition)
 
             def at(page, panel):

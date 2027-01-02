@@ -2,7 +2,7 @@ use crate::{book::Book, detect, progress};
 use image::{ImageFormat, codecs::jpeg::JpegEncoder, imageops};
 use std::{
     fs::{self, File},
-    io::{Cursor, Write},
+    io::{Cursor, Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
@@ -88,13 +88,13 @@ pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> 
     Ok(pages)
 }
 
-enum Sink {
-    Zip(Box<ZipWriter<File>>, SimpleFileOptions),
-    Tar(Box<tar::Builder<File>>),
+enum Sink<W: Write + Seek = File> {
+    Zip(Box<ZipWriter<W>>, SimpleFileOptions),
+    Tar(Box<tar::Builder<W>>),
     Folder(PathBuf),
 }
 
-impl Sink {
+impl<W: Write + Seek> Sink<W> {
     fn write_entry(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         match self {
             Self::Zip(zip, options) => {
@@ -158,6 +158,17 @@ fn write_output(
     cancel: Option<&AtomicBool>,
     write: impl FnOnce(&mut Sink) -> Result<usize, String>,
 ) -> Result<usize, String> {
+    write_with(format, out, approved, cancel, std::convert::identity, write)
+}
+
+fn write_with<W: Write + Seek>(
+    format: ExportFormat,
+    out: &Path,
+    approved: Option<same_file::Handle>,
+    cancel: Option<&AtomicBool>,
+    wrap: impl FnOnce(File) -> W,
+    write: impl FnOnce(&mut Sink<W>) -> Result<usize, String>,
+) -> Result<usize, String> {
     let suffix = match format {
         ExportFormat::Folder => {
             fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -176,7 +187,7 @@ fn write_output(
         .suffix(suffix)
         .tempfile_in(dir)
         .map_err(|e| format!("Cannot stage archive in {}: {e}", dir.display()))?;
-    let file = staged.reopen().map_err(|e| e.to_string())?;
+    let file = wrap(staged.reopen().map_err(|e| e.to_string())?);
     let mut sink = if format == ExportFormat::Cbz {
         let options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored)
@@ -358,6 +369,27 @@ mod tests {
         }
     }
 
+    struct FailingWriter(File, std::io::ErrorKind);
+
+    impl Write for FailingWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes == b"fail here" {
+                return Err(self.1.into());
+            }
+            self.0.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Seek for FailingWriter {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
     #[test]
     fn archive_commit_requires_success_and_approval() {
         let src = crate::asset(crate::SAMPLE);
@@ -385,16 +417,24 @@ mod tests {
             assert_eq!(result.unwrap_err(), "Export cancelled");
             unchanged();
 
-            // Inject destination errors after writing a partial entry without
-            // filling a real filesystem or depending on the runner's privileges.
+            // Fail the second payload after a successful entry in the staged archive.
             use std::io::ErrorKind::{PermissionDenied, StorageFull};
             for kind in [PermissionDenied, StorageFull] {
                 let message = std::io::Error::from(kind).to_string();
-                let result = write_output(format, &out, approve(), None, |sink| {
-                    sink.write_entry("first.jpg", b"partial")?;
-                    Err(message.clone())
-                });
-                assert_eq!(result.unwrap_err(), message);
+                let result = write_with(
+                    format,
+                    &out,
+                    approve(),
+                    None,
+                    |file| FailingWriter(file, kind),
+                    |sink| {
+                        sink.write_entry("first.jpg", b"partial")?;
+                        sink.write_entry("second.jpg", b"fail here")?;
+                        Ok(2)
+                    },
+                );
+                let error = result.unwrap_err();
+                assert!(error.contains(&message), "{error}");
                 unchanged();
             }
 
