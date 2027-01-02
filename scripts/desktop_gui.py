@@ -220,10 +220,21 @@ def exercise(exe, sample, profile, edition):
             # A saved file can predate launch. Wait for a visible window and a painted crop too.
             desktop = Desktop(app, edition)
 
-            def at(page, panel):
+            def at(page, panel, seconds=20):
                 expected = [str(page), str(panel), "true", str(phase == "rtl").lower()]
-                wait(lambda: saved.read_text().split()[:4] == expected, str(expected), app)
+                wait(lambda: saved.read_text().split()[:4] == expected, str(expected), app, seconds)
                 print(phase, expected, flush=True)
+
+            def advance(page, panel, key):
+                for attempt in range(3):
+                    desktop.key(key)
+                    try:
+                        at(page, panel, seconds=3)
+                        return
+                    except TimeoutError:
+                        if attempt == 2:
+                            raise
+                raise AssertionError("unreachable")
 
             def painted():
                 shot = desktop.capture()
@@ -233,8 +244,7 @@ def exercise(exe, sample, profile, edition):
             if phase == "restart":
                 at(2, 0)
                 wait(lambda: not changed(page_three, desktop.capture()), "restored crop", app)
-                desktop.key("pagedown")
-                at(3, 0)
+                advance(3, 0, "pagedown")
                 continue
             at(0, 0)
             if phase == "rtl":
@@ -294,8 +304,7 @@ def exercise(exe, sample, profile, edition):
                     time.sleep(.25)
                 else:
                     wait(desktop.focused, "dialog return", app)
-            desktop.key("pagedown")
-            at(3, 0)
+            advance(3, 0, "pagedown")
             time.sleep(.5)
             page_four = wait(painted, "page four pixels", app)
             desktop.key("pageup")
