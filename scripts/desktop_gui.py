@@ -115,10 +115,12 @@ class Desktop:
                 running.activateWithOptions_(2)
 
     def key(self, key):
-        if MAC:
+        if MAC and key != "escape":
             self.activate()
+            x, y, w, _ = self.rect
+            self.input.click(x + w // 2, y + 12)
             time.sleep(.25)
-        elif key != "escape":
+        elif not MAC and key != "escape":
             wait(self.focused, "focus", self.app, 4)
         if LINUX:
             keys = {"right": "Right", "left": "Left", "enter": "Return",
@@ -132,6 +134,8 @@ class Desktop:
     def scroll(self, steps, sidebar=False):
         if MAC:
             self.activate()
+            x, y, w, _ = self.rect
+            self.input.click(x + w // 2, y + 12)
             time.sleep(.25)
         else:
             wait(self.focused, "wheel focus", self.app)
@@ -285,6 +289,8 @@ def exercise(exe, sample, profile, edition):
                     xdo("windowfocus", desktop.window)
                 elif MAC:
                     desktop.activate()
+                    x, y, w, _ = desktop.rect
+                    desktop.input.click(x + w // 2, y + 12)
                     time.sleep(.25)
                 else:
                     wait(desktop.focused, "dialog return", app)
