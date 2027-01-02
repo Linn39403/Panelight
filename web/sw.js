@@ -1,6 +1,6 @@
 "use strict";
 importScripts("./sample.js?v=5");
-const CACHE = "panelight-{{VERSION}}-v16";
+const CACHE = "panelight-{{VERSION}}-v17";
 const SHELL = [
   "./",
   "./index.html",
@@ -45,7 +45,16 @@ self.addEventListener("fetch", e => {
           caches.open(CACHE).then(c => c.put(e.request, copy));
         }
         return res;
-      }).catch(() => caches.match(e.request))
+      }).catch(async () => {
+        const cache = await caches.open(CACHE);
+        const exact = await cache.match(e.request);
+        if (exact) return exact;
+        const entry = new URL("./index.html", self.location.href);
+        if (url.pathname === entry.pathname || url.pathname === new URL(self.registration.scope).pathname) {
+          return (await cache.match(entry.href)) || Response.error();
+        }
+        return Response.error();
+      })
     );
     return;
   }

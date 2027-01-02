@@ -120,3 +120,74 @@ Investigate cached p95 above 16 ms or sustained median increases above 20%
 on three matched runs. Inspect any new lost dialogue or sample order error
 and drops above one percentage point in precision or recall. These are
 advisory until repeated runs establish variability.
+
+## Endurance (#10)
+
+Use the Reader endurance workflow on dev, or run the following from a clean
+Linux checkout with Rust and Python 3.10+. The workflow can run on PR open
+or synchronization when the endurance harness changes and the PR description
+contains the HTML comment `<!-- run-endurance -->`. Remove that marker after
+launch to avoid repeating four hours on unrelated pushes. Manual dispatch
+runs both editions.
+
+```sh
+python3 scripts/endurance.py Lite
+mkdir -p target/validation/Lite
+cp target/validation/samples.jsonl target/validation/endurance.json target/validation/Lite/
+./scripts/fetch-model.sh
+python3 scripts/endurance.py AI
+```
+
+Each session uses the release test binary and real Reader, background workers
+and egui canvas with synthetic viewport sizes. It alternates two generated
+1,024-page CBZs over 120 rounds. A burst issues three rapid navigation
+requests then waits for the last page. Every round cancels an open, checks
+texture dimensions against the expected book, changes detector when available
+and returns Home. The supervisor suspends and continues the process, then
+kills it after a saved edit and verifies the position and ordered crops on
+restart. This does not test OS sleep, GPU memory or battery use.
+
+Inspect samples.jsonl and endurance.json in the workflow artifacts. PAGE
+events include the load-in-progress flag. There is no queue-length API.
+Compare ten-round Home medians after warm-up, check for continuing RSS or
+handle growth and calculate CPU use from changes in cumulative CPU seconds
+divided by elapsed seconds. The watchdog fails on stalled progress. The
+regular opening and archive tests cover missing files, cancelled exports
+and simulated permission and storage failures after a partial write.
+
+## Packaged GUI (#12)
+
+The native matrix restricts input to GitHub-hosted runners, a temporary
+profile and the bundled sample. It checks saved state and compares pixels
+from the central reading area on forward navigation, zoom and restart. A
+separate session starts with RTL progress. Windows uses 120-unit notches
+and quarter notches, macOS uses line and pixel events and X11 uses wheel
+buttons. See gui.json for skipped input capabilities. See the job log and
+sample-failure.png when the focused reader can be captured on failure.
+Do not run desktop input automation on a personal session.
+
+## Browser compatibility (#11)
+
+Use Browser compatibility in Actions. The workflow builds the actual static
+site, serves it on loopback and tests an upgrade from a marked older copy.
+It disconnects the origin during offline checks. The sample CBZ is copied
+with a unique name, and the test watches browser requests for external URLs,
+request bodies and the filename. Desktop exports two panels, the browser
+reverses them and Rust checks their order at the browser's detection size.
+
+| Target | Test environment | Required follow-up |
+| --- | --- | --- |
+| Chrome, Firefox, Edge | Linux desktop, versions printed in job log | Repeat on target OS for platform-specific behavior |
+| macOS Safari | Linux WebKit engine proxy | Run actual Safari on a Mac |
+| iOS Safari | WebKit touch viewport | Run on iPhone including install and storage eviction |
+| Android Chrome | Chrome touch viewport | Run on Android including local file picker |
+
+For each target record version, device, available storage, memory and
+orientation. Mark unrun devices SKIP. Load the demo, wait for installation,
+reload offline and choose the same local sample again. Verify previews,
+keyboard and touch navigation, portrait and landscape, RTL, Spread, Scroll,
+Night Ink and a bookmark. Save an edit and reopen after a restart and after
+a deployment. Verify a tab-only warning under blocked or full storage.
+Check the network log for filenames and payloads. Report PASS or FAIL per
+tested target and link failures to the job or issue. Emulation uses 390×844
+and 844×390 CSS pixels and does not validate device memory limits.

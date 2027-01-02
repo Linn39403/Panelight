@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Offline web navigation can use the cached index when the reader URL has a query string or lacks an exact cache match.
+
 - CBZ and CBT exports now preserve existing archives on cancellation or failure. Panelight refuses to replace the open comic and asks before replacing other archives.
 
 ## 0.5.2

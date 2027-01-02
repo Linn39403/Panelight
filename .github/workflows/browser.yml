@@ -1,0 +1,42 @@
+name: Browser compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['web/**', 'src/web_sample.rs', 'scripts/web_compat.py', 'scripts/build-web.sh', '.github/workflows/browser.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build demo and export desktop edits
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          ./scripts/build-web.sh
+          node web/check.mjs
+          cargo test --locked web_sample::corrections -- --ignored --exact
+      - name: Install browser engines
+        run: |
+          python3 -m venv target/browser
+          target/browser/bin/pip install playwright==1.66.0
+          target/browser/bin/playwright install --with-deps firefox webkit msedge
+      - name: Verify browsers and import each web edit into desktop
+        run: |
+          failed=0
+          for browser in chrome firefox msedge webkit; do
+            rm -f target/validation/web.json
+            if timeout 180 target/browser/bin/python -u scripts/web_compat.py "$browser" &&
+               PANELIGHT_CHECK_IMPORT=1 cargo test --locked web_sample::corrections -- --ignored --exact; then
+              echo "- PASS $browser" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- FAIL $browser" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          done
+          exit "$failed"
